@@ -288,10 +288,13 @@ class Repository:
             "per_model": sorted(per_model, key=lambda x: -x["requests"]),
         }
 
-    async def recent(self, limit: int, scope: TenantScope | None = None) -> list[dict[str, Any]]:
+    async def recent(self, limit: int, scope: TenantScope | None = None,
+                     request_id: str | None = None) -> list[dict[str, Any]]:
         R = InferenceRequestRow
         E = RoutingExecutionRow
         cond = _scoped(None, scope)
+        if request_id is not None:
+            cond.append(R.request_id == request_id)
         async with self.sessions() as s:
             rows = (await s.execute(select(R, E).join(E, E.request_id == R.request_id, isouter=True).where(*cond)
                              .order_by(R.created_at.desc(), R.id.desc()).limit(limit))).all()

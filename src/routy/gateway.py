@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +34,7 @@ from .core.security import (
 )
 from .db.engine import aping, make_async_engine, upgrade_head
 from .db.finance import FinanceRepository
+from .db.intel import IntelRepository
 from .db.repository import Repository
 from .db.tenancy import TenancyRepository, TenantScope, credential_view
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
@@ -61,6 +62,13 @@ from .telemetry.metrics import Metrics
 from .telemetry.usage import TelemetryRecord
 
 log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ProjectSettings:
+    log_bodies: bool
+    shadow_mode: bool
+    shadow_policy: str
 
 _ENGINES: dict[tuple[str, int], LearnedEngine | None] = {}
 
@@ -150,6 +158,9 @@ class Gateway:
                                       default_output_cap=settings.budget_default_output_cap,
                                       reservation_ttl_s=settings.budget_reservation_ttl, cache_ttl=settings.auth_cache_ttl)
         self._sweeper: asyncio.Task[None] | None = None
+        self.intel = IntelRepository(self.engine)
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._project_cache: dict[tuple[str, str], tuple[float, ProjectSettings]] = {}
         self.collector = TelemetryCollector(self.repo, self.metrics, enabled=settings.enable_telemetry,
                                             queue_size=settings.telemetry_queue_size)
         self.ready = False
@@ -205,6 +216,8 @@ class Gateway:
             self._sweeper.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._sweeper
+        if self._tasks:
+            await asyncio.wait(list(self._tasks), timeout=5)
         await self.finance.flush()
         await self.collector.stop()
         await self.finance_repo.dispose()
@@ -237,19 +250,23 @@ class Gateway:
                               api_key_id=ctx.api_key_id, organization_id=ctx.org_id, project_id=ctx.project_id,
                               features=features.as_dict(),
                               tags=dict(body.routy.tags) if body.routy else {})
-        if self.settings.log_prompts:
-            rec.request_body = body.model_dump(mode="json", exclude_none=True)
+        log_bodies = self.settings.log_prompts
         trace = ExecutionTrace()
         decision: RoutingDecision | None = None
         fin: FinanceHandle | None = None
         tenant = None
         try:
             tenant = await self.tenant_providers.for_org(ctx.org_id)
+            ps = await self._project_settings(ctx)
+            log_bodies = ps.log_bodies
+            if log_bodies:
+                rec.request_body = body.model_dump(mode="json", exclude_none=True)
             rctx = RoutingContext(
                 request_id=ctx.request_id, requested_model=body.model, request=body, features=features,
                 api_key_id=ctx.api_key_id, options=body.routy, org_id=ctx.org_id, project_id=ctx.project_id,
                 provider_usable=tenant.is_usable if tenant else None)
             decision = await self.router.select_model(rctx)
+            shadow = self._shadow_hook(rctx, decision, rec, ps, ctx)
             if ctx.org_id is not None:
                 fin, decision = await self.finance.prepare(ctx, body, decision, rctx)
             self._apply_decision(rec, decision)
@@ -260,7 +277,8 @@ class Gateway:
             if body.stream:
                 handle = await self.executor.execute_stream(body, decision, ctx.request_id, deadline, trace, tenant)
                 self._apply_trace(rec, trace)
-                return InferenceResult(None, self._stream(body, ctx, handle, trace, rec, fin, tenant),
+                return InferenceResult(None, self._stream(body, ctx, handle, trace, rec, fin, tenant,
+                                                          log_bodies=log_bodies, on_success=shadow),
                                        self._headers(trace, decision, fin))
             resp = await self.executor.execute(body, decision, ctx.request_id, deadline, trace, tenant)
         except ProviderError as e:
@@ -284,9 +302,11 @@ class Gateway:
         self._apply_usage(rec, resp.usage, trace.model, ctx)
         rec.status, rec.http_status, rec.finish_reason = "success", 200, resp.finish_reason
         rec.latency_ms = ctx.elapsed_ms()
-        if self.settings.log_prompts:
+        if log_bodies:
             rec.response_body = out
         self.collector.record(rec)
+        if shadow is not None:
+            shadow()
         self._settle(fin, rec, trace.model, _output_chars(out), tenant)
         log.info("inference succeeded", extra={"model": trace.model.id, "provider": trace.provider,
                                                "latency_ms": rec.latency_ms, "retries": trace.retry_count,
@@ -306,11 +326,11 @@ class Gateway:
             log.exception("could not schedule ledger settlement")
 
     def _stream(self, body: AnyRequest, ctx: RequestContext, handle: StreamHandle, trace: ExecutionTrace,
-                rec: TelemetryRecord, fin: FinanceHandle | None = None, tenant: Any = None) -> AsyncIterator[bytes]:
+                rec: TelemetryRecord, fin: FinanceHandle | None = None, tenant: Any = None, *,
+                log_bodies: bool = False, on_success: Callable[[], None] | None = None) -> AsyncIterator[bytes]:
         assert trace.model is not None
         model_id, endpoint = trace.model.id, rec.endpoint
         created = int(time.time())
-        log_bodies = self.settings.log_prompts
 
         async def gen() -> AsyncIterator[bytes]:
             usage: Usage | None = None
@@ -383,12 +403,75 @@ class Gateway:
                     rec.response_body = {"streamed_text": "".join(collected)}
                 self.collector.record(rec)
                 self._settle(fin, rec, trace.model, out_chars, tenant)
+                if on_success is not None and status == "success":
+                    on_success()
                 log.info("stream finished", extra={"model": model_id, "status": status,
                                                    "latency_ms": rec.latency_ms, "ttft_ms": rec.ttft_ms})
 
         return gen()
 
     # ----------------------------------------------------------------- helpers
+    async def _project_settings(self, ctx: RequestContext) -> ProjectSettings:
+        default = ProjectSettings(self.settings.log_prompts, False, "balance")
+        if ctx.org_id is None or ctx.project_id is None:
+            return default
+        key = (ctx.org_id, ctx.project_id)
+        now = time.monotonic()
+        hit = self._project_cache.get(key)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+        prj = await self.tenancy.get_project(TenantScope(ctx.org_id), ctx.project_id)
+        ps = default if prj is None else ProjectSettings(
+            log_bodies=self.settings.log_prompts if prj.log_bodies is None else bool(prj.log_bodies),
+            shadow_mode=bool(prj.shadow_mode), shadow_policy=prj.default_policy or "balance")
+        if len(self._project_cache) > 10_000:
+            self._project_cache.clear()
+        self._project_cache[key] = (now + self.settings.auth_cache_ttl, ps)
+        return ps
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _shadow_hook(self, rctx: RoutingContext, decision: RoutingDecision, rec: TelemetryRecord,
+                     ps: ProjectSettings, ctx: RequestContext) -> Callable[[], None] | None:
+        """Shadow mode: for a pinned request, record what the learned router would have picked.
+        Runs after the response in a background task; never calls the shadow candidate."""
+        enabled = ps.shadow_mode if ctx.key_shadow is None else ctx.key_shadow
+        learned = self.learned
+        if not enabled or learned is None or learned.engine is None or decision.strategy.startswith("learned") \
+                or ctx.org_id is None:
+            return None
+        scope = TenantScope(ctx.org_id, ctx.project_id)
+
+        async def run() -> None:
+            try:
+                d = await learned.shadow(rctx, ps.shadow_policy)
+                if d is None or rec.selected_model is None:
+                    return
+                est = {e.model_id: e for e in d.estimates}
+                act, sh = est.get(rec.selected_model), est.get(d.primary.id)
+                await self.intel.insert_shadow(scope, {
+                    "request_id": rec.request_id, "router_version": d.router_version or "unknown",
+                    "policy": ps.shadow_policy, "actual_model": rec.selected_model, "shadow_model": d.primary.id,
+                    "predicted_p_actual": act.p_correct if act else None,
+                    "predicted_p_shadow": sh.p_correct if sh else None,
+                    "predicted_cost_actual_usd": act.estimated_cost_usd if act else None,
+                    "predicted_cost_shadow_usd": sh.estimated_cost_usd if sh else None,
+                    "predicted_latency_actual_ms": act.expected_latency_ms if act else None,
+                    "predicted_latency_shadow_ms": sh.expected_latency_ms if sh else None,
+                    "actual_model_scored": act is not None})
+                self.metrics.shadow_predictions.inc()
+            except Exception:  # shadow mode must never affect serving
+                log.warning("shadow prediction failed", exc_info=True)
+
+        return lambda: self._spawn(run())
+
+    def invalidate_projects(self) -> None:
+        self._project_cache.clear()
+        self._policy_cache.clear()
+
     async def _policy_lookup(self, ctx: RoutingContext) -> Policy | None:
         """Project policies by alias; for virtual models, the project's defaults. TTL-cached."""
         if ctx.org_id is None or ctx.project_id is None:

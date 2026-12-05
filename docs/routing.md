@@ -127,3 +127,27 @@ Settings: `ROUTY_LEARNED_ROUTING` (default `true`), `ROUTY_ROUTER_ARTIFACT`, `RO
   Embeddings are cached per prompt (LRU of 4096).
 * `nvidia/minimax-m3.1-flash` has a notional price in `configs/routy.yaml` because no list price was
   available.
+
+## Request explorer, feedback and shadow mode
+
+* **`GET /v1/requests/{id}`** returns the stored request record: routing (candidates with estimates,
+  Pareto set, `routing_ms`, `fallback_reason`), the predicted values for the model that answered, usage,
+  cost, attempts and feedback.
+  * Project keys see their own project's requests. Admin keys see their organization's.
+  * Anything else gets `404`.
+  * Prompt/response bodies are included only for admin keys, and only if the project opted in
+    (`log_bodies: true`, which overrides the `ROUTY_LOG_PROMPTS` default).
+  * Records are written by the asynchronous telemetry collector, so a request can be missing for a
+    moment after its response.
+* **`POST /v1/feedback`** takes `{request_id, score?: 0..1, thumbs?: "up"|"down", label?}`.
+  * The request must belong to the caller's project, or the response is `404`.
+  * Each key gets one entry per request: a second submission replaces the first.
+* **Shadow mode** is turned on per project (`shadow_mode: true`) or per key, and the key setting wins.
+  * After a *pinned* request succeeds, a background task asks the learned router what it would have
+    chosen (using the project's `default_policy`) and stores both models' predicted p̂, cost and latency
+    in `shadow_results`.
+  * The shadow model is never called, and the response path is unaffected.
+* **`GET /admin/shadow/report?project_id=&start=&end=&days=7`** reports:
+  * agreement rate and the most common (actual, shadow) pairs
+  * *predicted* cost, p̂ and latency for both models, labelled as predictions and not realised savings
+  * the *measured* cost and latency of the same requests, from provider-reported usage

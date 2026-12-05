@@ -220,3 +220,80 @@ async def test_project_default_policy_and_route_only_scope(make_app, nim):
         r = await h.client.post("/v1/chat/completions", headers=bearer(rk), json=chat("routy/auto"))
         assert r.status_code == 403
         assert (await h.client.post("/v1/route", headers=ADMIN, json=chat("routy/auto"))).status_code == 401
+
+
+# ------------------------------------------------------------------ explorer, feedback, shadow mode
+async def test_request_explorer_and_feedback(make_app, nim):
+    async with make_app(learned_config()) as h:
+        _, a_admin = await new_org(h, "A")
+        pid, _, key = await new_project_key(h, a_admin)
+        await h.client.patch(f"/admin/projects/{pid}", headers=bearer(a_admin), json={"log_bodies": True})
+        _, b_admin = await new_org(h, "B")
+        _, _, b_key = await new_project_key(h, b_admin)
+        r = await h.client.post("/v1/chat/completions", headers=bearer(key), json=chat("routy/efficient"))
+        rid = r.headers["x-routy-request-id"]
+        await h.flush()
+
+        r = await h.client.get(f"/v1/requests/{rid}", headers=bearer(key))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["request_id"] == rid and body["routing"]["candidates"] and "bodies" not in body
+        r = await h.client.get(f"/v1/requests/{rid}", headers=bearer(a_admin))
+        assert r.json()["bodies"]["request"]["messages"][0]["content"] == PROMPT
+        for other in (b_key, b_admin):
+            assert (await h.client.get(f"/v1/requests/{rid}", headers=bearer(other))).status_code == 404
+        assert (await h.client.get(f"/v1/requests/{rid}", headers=AUTH)).status_code == 404  # default project
+
+        assert (await h.client.post("/v1/feedback", headers=bearer(key),
+                                    json={"request_id": rid})).status_code == 400
+        r = await h.client.post("/v1/feedback", headers=bearer(key), json={"request_id": rid, "thumbs": "down"})
+        assert r.status_code == 201, r.text
+        r = await h.client.post("/v1/feedback", headers=bearer(key),
+                                json={"request_id": rid, "score": 0.9, "label": "good"})
+        assert r.status_code == 201 and r.json()["score"] == 0.9
+        fb = (await h.client.get(f"/v1/requests/{rid}", headers=bearer(key))).json()["feedback"]
+        assert len(fb) == 1 and fb[0]["score"] == 0.9 and fb[0]["thumbs"] is None   # replaced, not duplicated
+        r = await h.client.post("/v1/feedback", headers=bearer(b_key), json={"request_id": rid, "thumbs": "up"})
+        assert r.status_code == 404
+
+
+async def test_bodies_not_stored_by_default(make_app, nim):
+    async with make_app(learned_config()) as h:
+        r = await h.client.post("/v1/chat/completions", headers=AUTH, json=chat("routy/acc"))
+        rid = r.headers["x-routy-request-id"]
+        await h.flush()
+        body = (await h.client.get(f"/v1/requests/{rid}", headers=ADMIN)).json()
+        assert body["bodies"] is None and "opt-in" in body["bodies_note"]
+
+
+async def test_shadow_mode_records_predictions_without_calling_shadow_model(make_app, nim):
+    async with make_app(learned_config()) as h:
+        _, admin = await new_org(h, "Acme")
+        pid, _, key = await new_project_key(h, admin)
+        r = await h.client.patch(f"/admin/projects/{pid}", headers=bearer(admin), json={"shadow_mode": True})
+        assert r.status_code == 200
+        for _ in range(3):
+            r = await h.client.post("/v1/chat/completions", headers=bearer(key), json=chat("nvidia/nemotron-3-ultra"))
+            assert r.status_code == 200 and r.headers["x-routy-model"] == "nvidia/nemotron-3-ultra"
+        # only the pinned model was ever called
+        assert {b["model"] for b in nim.bodies("integrate.api.nvidia.com")} == {"nemotron-3-ultra"}
+        import asyncio
+        await asyncio.gather(*list(h.gateway._tasks))
+        await h.flush()
+        rep = (await h.client.get("/admin/shadow/report", headers=bearer(admin))).json()
+        assert rep["requests"] == 3 and rep["actual_model_scored"] == 3
+        assert rep["predicted"]["requests_compared"] == 3 and "not realised" in rep["predicted"]["note"]
+        assert rep["pairs"][0]["actual_model"] == "nvidia/nemotron-3-ultra"
+        assert rep["router_versions"] == ["v0.1"]
+        assert rep["measured"]["requests"] == 3
+        # other organizations see nothing
+        _, other = await new_org(h, "Other")
+        assert (await h.client.get("/admin/shadow/report", headers=bearer(other))).json()["requests"] == 0
+
+
+async def test_shadow_mode_off_by_default(make_app, nim):
+    async with make_app(learned_config()) as h:
+        await h.client.post("/v1/chat/completions", headers=AUTH, json=chat("nvidia/nemotron-3-ultra"))
+        assert not h.gateway._tasks
+        rep = (await h.client.get("/admin/shadow/report", headers=ADMIN)).json()
+        assert rep["requests"] == 0

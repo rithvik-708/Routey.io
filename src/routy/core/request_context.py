@@ -25,6 +25,7 @@ class RequestContext:
     environment: str = "live"
     key_budget_usd: float | None = None
     key_budget_action: str | None = None
+    key_shadow: bool | None = None        # per-key shadow-mode override (None: project setting)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     t0: float = field(default_factory=time.perf_counter)
 

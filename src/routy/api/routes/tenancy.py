@@ -200,7 +200,7 @@ async def patch_project(project_id: str, body: ProjectPatch, request: Request,
     if row is None:
         raise not_found("Project")
     gw.finance.invalidate()
-    gw.invalidate_policies()
+    gw.invalidate_projects()
     return project_view(row)
 
 

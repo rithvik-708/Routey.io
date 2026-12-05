@@ -65,7 +65,8 @@ async def require_inference_key(request: Request) -> RequestContext:
     _rate_limit(gw, p)
     return RequestContext(request_id=_request_id(request), api_key_id=p.key_id, org_id=p.org_id,
                           project_id=p.project_id, environment=p.environment,
-                          key_budget_usd=p.monthly_budget_usd, key_budget_action=p.budget_action)
+                          key_budget_usd=p.monthly_budget_usd, key_budget_action=p.budget_action,
+                          key_shadow=p.shadow_mode)
 
 
 async def require_route_key(request: Request) -> RequestContext:
