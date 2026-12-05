@@ -16,6 +16,8 @@ class TelemetryRecord:
     status: str                      # success | error | client_disconnected | stream_error
     streaming: bool
     api_key_id: str | None = None
+    organization_id: str | None = None
+    project_id: str | None = None
     routed_model: str | None = None
     selected_model: str | None = None
     provider_id: str | None = None

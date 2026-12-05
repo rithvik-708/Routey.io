@@ -1,4 +1,7 @@
-"""Administrative API (requires ROUTY_ADMIN_API_KEY). Never returns secrets."""
+"""Global registry administration (platform admin key, ROUTY_ADMIN_API_KEY). Never returns secrets.
+
+Providers, models and prices here are process-global and shared by every organization, so only the
+platform admin may change them. Organization-scoped administration lives in ``tenancy.py``."""
 
 from __future__ import annotations
 
@@ -107,17 +110,3 @@ async def add_price(model_id: str, body: PriceVersion, request: Request):
     """Add a new price version (never edits history)."""
     gw = get_gateway(request)
     return _model_view(gw, await gw.add_price(model_id, body))
-
-
-@router.get("/telemetry/summary")
-async def telemetry_summary(request: Request, window_hours: float = Query(24.0, gt=0, le=24 * 90)):
-    gw = get_gateway(request)
-    await gw.collector.flush(timeout=2.0)
-    return await gw.repo.summary(window_hours, gw.settings.percentile_sample_limit)
-
-
-@router.get("/telemetry/requests")
-async def telemetry_requests(request: Request, limit: int = Query(50, ge=1, le=500)):
-    gw = get_gateway(request)
-    await gw.collector.flush(timeout=2.0)
-    return {"object": "list", "data": await gw.repo.recent(limit)}

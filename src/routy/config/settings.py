@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     api_key: str | None = Field(None, validation_alias="ROUTY_API_KEY")
     api_keys_csv: str | None = Field(None, validation_alias="ROUTY_API_KEYS")
     admin_api_key: str | None = Field(None, validation_alias="ROUTY_ADMIN_API_KEY")
+    # Pepper for HMAC-hashing database API keys. Unset: derived from ROUTY_ADMIN_API_KEY (warned).
+    key_pepper: str | None = Field(None, validation_alias="ROUTY_KEY_PEPPER")
+    auth_cache_ttl: float = Field(30.0, ge=0, le=3600, validation_alias="ROUTY_AUTH_CACHE_TTL")
+    # BYOK master keys: "v2:<base64 32 bytes>,v1:<...>" (first = active). Unset: BYOK disabled.
+    master_keys: str | None = Field(None, validation_alias="ROUTY_MASTER_KEYS")
 
     # --- config & persistence ----------------------------------------------------------------
     config_path: str = Field("configs/routy.yaml", validation_alias="ROUTY_CONFIG")
@@ -142,6 +147,8 @@ class Settings(BaseSettings):
                 raise ValueError(f"In production every gateway key must be at least {MIN_KEY_LENGTH} characters")
             if self.allow_private_endpoints:
                 raise ValueError("ROUTY_ALLOW_PRIVATE_ENDPOINTS must not be enabled in production")
+        if self.key_pepper is not None and len(self.key_pepper) < 16:
+            raise ValueError("ROUTY_KEY_PEPPER must be at least 16 characters")
         if self.retry_max_delay < self.retry_base_delay:
             raise ValueError("ROUTY_RETRY_MAX_DELAY must be >= ROUTY_RETRY_BASE_DELAY")
         return self

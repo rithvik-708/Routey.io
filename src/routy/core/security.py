@@ -83,23 +83,27 @@ class RateLimiter:
         self._lock = threading.Lock()
         self._max_keys = max_keys
 
-    def check(self, key: str) -> float | None:
-        """Consume one token. Returns None if admitted, else seconds until a token is available."""
-        if self.rpm <= 0:
+    def check(self, key: str, rpm: int | None = None) -> float | None:
+        """Consume one token. Returns None if admitted, else seconds until a token is available.
+
+        ``rpm`` overrides the gateway default for this key (per-key limits from the database)."""
+        limit = self.rpm if rpm is None else rpm
+        if limit <= 0:
             return None
+        capacity, rate = float(limit), limit / 60.0
         now = self._clock()
         with self._lock:
             b = self._buckets.get(key)
             if b is None:
                 if len(self._buckets) >= self._max_keys:
                     self._buckets.clear()
-                b = self._buckets[key] = _Bucket(self.capacity, now)
-            b.tokens = min(self.capacity, b.tokens + (now - b.updated) * self.rate)
+                b = self._buckets[key] = _Bucket(capacity, now)
+            b.tokens = min(capacity, b.tokens + (now - b.updated) * rate)
             b.updated = now
             if b.tokens >= 1.0:
                 b.tokens -= 1.0
                 return None
-            return (1.0 - b.tokens) / self.rate
+            return (1.0 - b.tokens) / rate
 
 
 # ----------------------------------------------------------------------------- SSRF guard

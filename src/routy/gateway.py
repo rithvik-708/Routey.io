@@ -18,6 +18,8 @@ import httpx
 
 from .config.loader import load_config
 from .config.settings import Settings
+from .core.apikeys import KeyHasher
+from .core.auth import Authenticator
 from .core.exceptions import GatewayError, InvalidRequestError, ProviderError
 from .core.request_context import RequestContext
 from .core.request_validator import AnyRequest, RequestFeatures
@@ -30,6 +32,7 @@ from .core.security import (
 )
 from .db.engine import aping, make_async_engine, upgrade_head
 from .db.repository import Repository
+from .db.tenancy import TenancyRepository
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
 from .providers.registry import ProviderRegistry
 from .registry.models import ModelRegistry
@@ -80,6 +83,9 @@ class Gateway:
             timeout=httpx.Timeout(settings.default_timeout, connect=10.0))
         self.engine = make_async_engine(settings.database_url)
         self.repo = Repository(self.engine)
+        self.tenancy = TenancyRepository(self.engine)
+        self.hasher = KeyHasher.from_settings(settings.key_pepper, settings.admin_api_key)
+        self.auth = Authenticator(self.keys, self.tenancy, self.hasher, ttl=settings.auth_cache_ttl)
         self.providers = ProviderRegistry(self.http, allow_private_endpoints=settings.allow_private_endpoints)
         self.registry = ModelRegistry(provider_available=self.providers.is_usable,
                                       known_providers=self.providers.ids,
@@ -110,6 +116,7 @@ class Gateway:
     async def startup(self) -> None:
         if self.settings.auto_migrate:
             await asyncio.to_thread(upgrade_head, self.settings.database_url)
+        await self.tenancy.ensure_default_tenant()
         await self.repo.sync_config(self.config)
         providers, models = await self.repo.load_state(self.config)
         for p in providers:
@@ -155,7 +162,8 @@ class Gateway:
         features = RequestFeatures.from_request(body)
         rec = TelemetryRecord(request_id=ctx.request_id, created_at=ctx.started_at, endpoint=features.endpoint,
                               requested_model=body.model, status="error", streaming=body.stream,
-                              api_key_id=ctx.api_key_id, features=features.as_dict(),
+                              api_key_id=ctx.api_key_id, organization_id=ctx.org_id, project_id=ctx.project_id,
+                              features=features.as_dict(),
                               tags=dict(body.routy.tags) if body.routy else {})
         if self.settings.log_prompts:
             rec.request_body = body.model_dump(mode="json", exclude_none=True)

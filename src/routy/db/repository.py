@@ -28,6 +28,7 @@ from .models import (
     RequestBodyRow,
     RoutingExecutionRow,
 )
+from .tenancy import TenantScope
 
 
 def _now() -> datetime:
@@ -185,6 +186,7 @@ class Repository:
                 f = r.features
                 s.add(InferenceRequestRow(
                     request_id=r.request_id, created_at=r.created_at, endpoint=r.endpoint, api_key_id=r.api_key_id,
+                    organization_id=r.organization_id, project_id=r.project_id,
                     requested_model=r.requested_model, routed_model=r.routed_model, selected_model=r.selected_model,
                     provider_id=r.provider_id, provider_model_id=r.provider_model_id, streaming=r.streaming,
                     status=r.status, http_status=r.http_status, error_type=r.error_type, finish_reason=r.finish_reason,
@@ -212,9 +214,12 @@ class Repository:
                 n += 1
         return n
 
-    async def summary(self, window_hours: float, sample_limit: int) -> dict[str, Any]:
+    async def summary(self, window_hours: float, sample_limit: int,
+                      scope: TenantScope | None = None) -> dict[str, Any]:
+        """Aggregates over the window; ``scope`` restricts to one organization (and project)."""
         since = _now() - timedelta(hours=window_hours)
         R = InferenceRequestRow
+        win = _scoped(R.created_at >= since, scope)
         async with self.sessions() as s:
             agg = (await s.execute(select(
                 func.count(R.id),
@@ -227,18 +232,18 @@ class Repository:
                 func.sum(case((R.estimated_cost_usd.is_not(None), 1), else_=0)),
                 func.sum(case((R.price_notional.is_(True), 1), else_=0)),
                 func.avg(R.latency_ms), func.avg(R.ttft_ms),
-            ).where(R.created_at >= since))).one()
+            ).where(*win))).one()
             total, ok, fb, retries, tin, tout, ttot, with_usage, cost, with_cost, notional, avg_lat, avg_ttft = agg
             total = int(total or 0)
 
             async def dist(col):
-                rows = (await s.execute(select(col, func.count(R.id)).where(R.created_at >= since, col.is_not(None))
+                rows = (await s.execute(select(col, func.count(R.id)).where(*win, col.is_not(None))
                                  .group_by(col).order_by(func.count(R.id).desc()))).all()
                 return {k: int(v) for k, v in rows}
 
-            lat_q = (select(R.latency_ms).where(R.created_at >= since, R.status == "success", R.latency_ms.is_not(None))
+            lat_q = (select(R.latency_ms).where(*win, R.status == "success", R.latency_ms.is_not(None))
                      .order_by(R.created_at.desc()).limit(sample_limit))
-            ttft_q = (select(R.ttft_ms).where(R.created_at >= since, R.ttft_ms.is_not(None))
+            ttft_q = (select(R.ttft_ms).where(*win, R.ttft_ms.is_not(None))
                       .order_by(R.created_at.desc()).limit(sample_limit))
             lat = [float(v) for (v,) in await s.execute(lat_q) if v is not None]
             ttft = [float(v) for (v,) in await s.execute(ttft_q) if v is not None]
@@ -251,7 +256,7 @@ class Repository:
             for row in (await s.execute(select(R.selected_model, func.count(R.id),
                                         func.sum(case((R.status == "success", 1), else_=0)),
                                         func.avg(R.latency_ms), func.sum(R.total_tokens), func.sum(R.estimated_cost_usd))
-                                 .where(R.created_at >= since, R.selected_model.is_not(None))
+                                 .where(*win, R.selected_model.is_not(None))
                                  .group_by(R.selected_model))).all():
                 m, n, okm, lm, tk, cm = row
                 per_model.append({"model": m, "requests": int(n), "success": int(okm or 0),
@@ -280,16 +285,18 @@ class Repository:
             "per_model": sorted(per_model, key=lambda x: -x["requests"]),
         }
 
-    async def recent(self, limit: int) -> list[dict[str, Any]]:
+    async def recent(self, limit: int, scope: TenantScope | None = None) -> list[dict[str, Any]]:
         R = InferenceRequestRow
         E = RoutingExecutionRow
+        cond = _scoped(None, scope)
         async with self.sessions() as s:
-            rows = (await s.execute(select(R, E).join(E, E.request_id == R.request_id, isouter=True)
+            rows = (await s.execute(select(R, E).join(E, E.request_id == R.request_id, isouter=True).where(*cond)
                              .order_by(R.created_at.desc(), R.id.desc()).limit(limit))).all()
             out = []
             for r, e in rows:
                 out.append({
                     "request_id": r.request_id, "timestamp": _aware(r.created_at).isoformat(), "endpoint": r.endpoint,
+                    "organization_id": r.organization_id, "project_id": r.project_id, "api_key_id": r.api_key_id,
                     "requested_model": r.requested_model, "routed_model": r.routed_model,
                     "selected_model": r.selected_model, "provider": r.provider_id, "streaming": r.streaming,
                     "status": r.status, "http_status": r.http_status, "error_type": r.error_type,
@@ -302,6 +309,16 @@ class Repository:
                                                        "attempts": e.attempts, "skipped": e.skipped_candidates},
                 })
         return out
+
+
+def _scoped(base: Any, scope: TenantScope | None) -> list[Any]:
+    R = InferenceRequestRow
+    conds = [] if base is None else [base]
+    if scope is not None:
+        conds.append(R.organization_id == scope.org_id)
+        if scope.project_id is not None:
+            conds.append(R.project_id == scope.project_id)
+    return conds
 
 
 def _r(v: Any, nd: int = 2) -> float | None:

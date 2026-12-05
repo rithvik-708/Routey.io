@@ -20,6 +20,9 @@ def new_request_id() -> str:
 class RequestContext:
     request_id: str
     api_key_id: str | None = None
+    org_id: str | None = None
+    project_id: str | None = None
+    environment: str = "live"
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     t0: float = field(default_factory=time.perf_counter)
 
