@@ -1,0 +1,1269 @@
+{
+ "models": [
+  "nvidia/nemotron-3.5-lightning",
+  "nvidia/minimax-m3.1-flash",
+  "nvidia/nemotron-3-ultra",
+  "gemini/gemini-3.1-flash-lite",
+  "gemini/gemini-3.5-flash-lite"
+ ],
+ "cases": [
+  {
+   "prompt": "What is 17 * 23?",
+   "ref_tokens": 6.0,
+   "embedding_head": [
+    0.06907098740339279,
+    0.07079173624515533,
+    -0.03137915953993797,
+    -0.011601414531469345,
+    -0.0005863242549821734,
+    -0.002303679706528783,
+    0.041075412184000015,
+    0.010511710308492184
+   ],
+   "query_features": [
+    -4.135660648345947,
+    0.09691902995109558,
+    0.3169475495815277,
+    0.2607286274433136,
+    0.20425495505332947,
+    0.12114981561899185,
+    0.8682320713996887
+   ],
+   "p_correct": [
+    0.6493209004402161,
+    0.6295941472053528,
+    0.4519261419773102,
+    0.5775949358940125,
+    0.511094331741333
+   ],
+   "length": [
+    426.1397705078125,
+    238.8282928466797,
+    273.65118408203125,
+    205.93832397460938,
+    202.07875061035156
+   ],
+   "latency_s": [
+    3.021171027625246,
+    10.011085837631882,
+    6.732153548388126,
+    7.401321403531478,
+    3.02703481346676
+   ],
+   "cost_usd": [
+    8.558590202227762e-05,
+    0.00014593630155070443,
+    0.0006056217610603236,
+    0.0003104793448259416,
+    0.0005070831071627119
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Explain distributed systems in two sentences.",
+   "ref_tokens": 7.0,
+   "embedding_head": [
+    -0.007026995066553354,
+    -0.0046405973844230175,
+    -0.046191807836294174,
+    0.004906326066702604,
+    0.03236180171370506,
+    -0.02443953976035118,
+    0.03084472194314003,
+    0.03700479865074158
+   ],
+   "query_features": [
+    -3.9253652095794678,
+    0.21897633373737335,
+    0.24024489521980286,
+    0.10286317765712738,
+    0.2267441600561142,
+    0.2111714780330658,
+    0.8777589201927185
+   ],
+   "p_correct": [
+    0.6200575828552246,
+    0.5901542901992798,
+    0.4593743681907654,
+    0.5694175958633423,
+    0.5197055339813232
+   ],
+   "length": [
+    283.0194091796875,
+    229.2209930419922,
+    242.03282165527344,
+    267.668212890625,
+    279.78692626953125
+   ],
+   "latency_s": [
+    2.270156217574002,
+    9.836210659782637,
+    5.784443572478834,
+    7.706109503788809,
+    3.27593762409209
+   ],
+   "cost_usd": [
+    5.702148774343847e-05,
+    0.00014061180930834138,
+    0.0005366595564014322,
+    0.00040333615467730294,
+    0.0007016679180834667
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Write a Python function that returns the n-th Fibonacci number using memoization.",
+   "ref_tokens": 19.0,
+   "embedding_head": [
+    -0.03551219776272774,
+    0.08373141288757324,
+    -0.09144359827041626,
+    -0.011178367771208286,
+    -0.100713811814785,
+    -0.028728360310196877,
+    -0.02693088725209236,
+    0.042668264359235764
+   ],
+   "query_features": [
+    -2.4823203086853027,
+    0.049472831189632416,
+    0.16115795075893402,
+    0.531385064125061,
+    0.1292603462934494,
+    0.12872375547885895,
+    0.8692614436149597
+   ],
+   "p_correct": [
+    0.5851603746414185,
+    0.6142300367355347,
+    0.4809513986110687,
+    0.5821448564529419,
+    0.5340571999549866
+   ],
+   "length": [
+    605.0352172851562,
+    275.1998596191406,
+    340.9515686035156,
+    137.5977325439453,
+    127.5069808959961
+   ],
+   "latency_s": [
+    3.9599132773914727,
+    10.673132857845244,
+    8.749375216375768,
+    7.063893305111388,
+    2.7881780533156126
+   ],
+   "cost_usd": [
+    0.00012214054520596245,
+    0.00017347778094002367,
+    0.0007614591118472747,
+    0.0002113741518853385,
+    0.0003247405159232949
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/minimax-m3.1-flash",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "A train leaves at 3pm travelling 60 km/h; another leaves at 4pm at 80 km/h. When does the second catch up?",
+   "ref_tokens": 30.0,
+   "embedding_head": [
+    0.02008352242410183,
+    -0.056450389325618744,
+    -0.012917653657495975,
+    0.10096506774425507,
+    0.03574281185865402,
+    0.026039814576506615,
+    -0.07175904512405396,
+    0.021409595385193825
+   ],
+   "query_features": [
+    -1.7921230792999268,
+    0.17698010802268982,
+    0.38021939992904663,
+    0.08885219693183899,
+    0.25224769115448,
+    0.10170061886310577,
+    0.8917475938796997
+   ],
+   "p_correct": [
+    0.5950908064842224,
+    0.5899121165275574,
+    0.46569526195526123,
+    0.5827536582946777,
+    0.5419543981552124
+   ],
+   "length": [
+    304.1678466796875,
+    235.2097625732422,
+    278.4739990234375,
+    231.5876007080078,
+    234.58816528320312
+   ],
+   "latency_s": [
+    2.381131271190094,
+    9.945220179436067,
+    6.876709732868671,
+    7.527963366862775,
+    3.1311639429337346
+   ],
+   "cost_usd": [
+    6.262330893951309e-05,
+    0.00015432248675742845,
+    0.0006305885782508367,
+    0.00035524069538214937,
+    0.0005959015663921731
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Which planet is known as the Red Planet? A) Venus B) Mars C) Jupiter D) Saturn",
+   "ref_tokens": 21.0,
+   "embedding_head": [
+    0.021616829559206963,
+    -0.05241677165031433,
+    -0.07651349902153015,
+    0.04577137157320976,
+    0.0252086091786623,
+    0.019831718876957893,
+    0.050479479134082794,
+    0.0039298273622989655
+   ],
+   "query_features": [
+    -2.332218647003174,
+    0.3180845379829407,
+    0.09791472554206848,
+    0.15309417247772217,
+    0.31944042444229126,
+    0.11146607995033264,
+    0.8673625588417053
+   ],
+   "p_correct": [
+    0.5889102816581726,
+    0.592371940612793,
+    0.47335800528526306,
+    0.5757062435150146,
+    0.5358637571334839
+   ],
+   "length": [
+    335.17333984375,
+    285.293701171875,
+    275.014892578125,
+    191.32574462890625,
+    189.02110290527344
+   ],
+   "latency_s": [
+    2.5438305848521647,
+    10.856864225930092,
+    6.77302853516121,
+    7.329172556727367,
+    2.985210575715975
+   ],
+   "cost_usd": [
+    6.828748569125291e-05,
+    0.0001804138611525632,
+    0.0006175948099513669,
+    0.0002924901229674558,
+    0.00047915456449209925
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/minimax-m3.1-flash",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Summarise the causes of the French Revolution.",
+   "ref_tokens": 10.0,
+   "embedding_head": [
+    -0.01635223627090454,
+    0.018399056047201157,
+    0.07616355270147324,
+    -0.04342104494571686,
+    0.07991334795951843,
+    0.04485653340816498,
+    -0.06740471720695496,
+    0.024932852014899254
+   ],
+   "query_features": [
+    -3.423839807510376,
+    0.127076655626297,
+    0.19281239807605743,
+    0.17035971581935883,
+    0.3127656877040863,
+    0.19698552787303925,
+    0.8561078310012817
+   ],
+   "p_correct": [
+    0.5926405787467957,
+    0.5721514225006104,
+    0.48760363459587097,
+    0.533501148223877,
+    0.4958769679069519
+   ],
+   "length": [
+    348.37017822265625,
+    256.6067199707031,
+    219.779052734375,
+    250.0973663330078,
+    242.3170166015625
+   ],
+   "latency_s": [
+    2.613080138000572,
+    10.334694517323186,
+    5.11742234844265,
+    7.619354367237449,
+    3.1559198042022096
+   ],
+   "cost_usd": [
+    7.02706155123898e-05,
+    0.00015836290838691625,
+    0.0004894958428153831,
+    0.000377765814272891,
+    0.0006089362592319613
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Translate 'good morning, how are you?' into French.",
+   "ref_tokens": 13.0,
+   "embedding_head": [
+    -0.028096312656998634,
+    0.10382932424545288,
+    0.10441061854362488,
+    0.03134938329458237,
+    -0.012284355238080025,
+    -0.04640574753284454,
+    0.08481933921575546,
+    0.04408569633960724
+   ],
+   "query_features": [
+    -3.044039249420166,
+    0.1287236213684082,
+    0.14430679380893707,
+    0.21286270022392273,
+    0.36387813091278076,
+    0.15022878348827362,
+    0.8870337009429932
+   ],
+   "p_correct": [
+    0.5929268598556519,
+    0.5863789319992065,
+    0.4830678105354309,
+    0.5602324604988098,
+    0.5192607045173645
+   ],
+   "length": [
+    362.9427185058594,
+    252.06964111328125,
+    304.8547058105469,
+    194.4765167236328,
+    191.6071319580078
+   ],
+   "latency_s": [
+    2.6895485976326903,
+    10.252109140761856,
+    7.667429336124393,
+    7.344729329272383,
+    2.993493744045745
+   ],
+   "cost_usd": [
+    7.336409752938796e-05,
+    0.00015696032399381145,
+    0.0006784568576228886,
+    0.0002951204692908422,
+    0.00048310466294149113
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Prove that the square root of 2 is irrational.",
+   "ref_tokens": 10.0,
+   "embedding_head": [
+    0.09303542226552963,
+    0.03980071470141411,
+    0.03682762011885643,
+    0.11939339339733124,
+    -0.0405094288289547,
+    -0.013688148930668831,
+    -0.05991927906870842,
+    -0.009302513673901558
+   ],
+   "query_features": [
+    -3.423839807510376,
+    0.13873349130153656,
+    0.20340687036514282,
+    0.17336128652095795,
+    0.30900391936302185,
+    0.17549443244934082,
+    0.8436935544013977
+   ],
+   "p_correct": [
+    0.5743760466575623,
+    0.5615485906600952,
+    0.4778984487056732,
+    0.5444810390472412,
+    0.512657642364502
+   ],
+   "length": [
+    274.327392578125,
+    225.7987823486328,
+    255.8774871826172,
+    266.8486633300781,
+    276.2528381347656
+   ],
+   "latency_s": [
+    2.2245454244177534,
+    9.773918474069143,
+    6.199415336553731,
+    7.70206302066674,
+    3.264617779529031
+   ],
+   "cost_usd": [
+    5.546205838348353e-05,
+    0.0001398781458136741,
+    0.000568912398601516,
+    0.00040289275976849645,
+    0.0006937758130649692
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "hi",
+   "ref_tokens": 1.0,
+   "embedding_head": [
+    -0.09047623723745346,
+    0.0404396615922451,
+    0.023905659094452858,
+    0.058947958052158356,
+    -0.022882357239723206,
+    -0.047220081090927124,
+    0.04504760727286339,
+    0.015786370262503624
+   ],
+   "query_features": [
+    -6.108607769012451,
+    0.15116038918495178,
+    0.21404626965522766,
+    0.18471093475818634,
+    0.29221871495246887,
+    0.15786373615264893,
+    0.8654384613037109
+   ],
+   "p_correct": [
+    0.6437423825263977,
+    0.6008887887001038,
+    0.47641468048095703,
+    0.5457848906517029,
+    0.48686477541923523
+   ],
+   "length": [
+    359.3979797363281,
+    236.2603759765625,
+    230.9749755859375,
+    251.49215698242188,
+    250.8203887939453
+   ],
+   "latency_s": [
+    2.6709478109313673,
+    9.964343784350199,
+    5.453002276103838,
+    7.626241073171263,
+    3.183156490953938
+   ],
+   "cost_usd": [
+    7.193925393405148e-05,
+    0.00014219611322638693,
+    0.0005087431389690383,
+    0.00037750021195097073,
+    0.0006273653437576689
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Write a haiku about load balancers.",
+   "ref_tokens": 9.0,
+   "embedding_head": [
+    -0.07132278382778168,
+    -0.0029349306132644415,
+    -0.008735232055187225,
+    -0.0023229573853313923,
+    -0.045363493263721466,
+    -0.026655012741684914,
+    0.09205090254545212,
+    -0.01674872636795044
+   ],
+   "query_features": [
+    -3.573941469192505,
+    0.2036772072315216,
+    0.11449255794286728,
+    0.14050331711769104,
+    0.36370572447776794,
+    0.17762117087841034,
+    0.881377637386322
+   ],
+   "p_correct": [
+    0.6179019808769226,
+    0.5961155295372009,
+    0.474637895822525,
+    0.5599424242973328,
+    0.5097941160202026
+   ],
+   "length": [
+    353.26531982421875,
+    267.0723876953125,
+    262.9595031738281,
+    211.3046417236328,
+    208.7395782470703
+   ],
+   "latency_s": [
+    2.6387670759453616,
+    10.525193985629482,
+    6.4116874686088625,
+    7.427817316950783,
+    3.0483697464491217
+   ],
+   "cost_usd": [
+    7.118998584591643e-05,
+    0.00016420242138123244,
+    0.0005838946411022042,
+    0.0003193147508814905,
+    0.0005246782915729253
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Given a list of integers, write code to find the longest increasing subsequence in O(n log n).",
+   "ref_tokens": 25.0,
+   "embedding_head": [
+    -0.008434135466814041,
+    0.04228975251317024,
+    -0.006968489848077297,
+    -0.04893368482589722,
+    -0.02785537950694561,
+    -0.08398228138685226,
+    -0.015930891036987305,
+    0.08173923194408417
+   ],
+   "query_features": [
+    -2.069129228591919,
+    0.09566180408000946,
+    0.22252698242664337,
+    0.40262410044670105,
+    0.16376547515392303,
+    0.11542157083749771,
+    0.8848705887794495
+   ],
+   "p_correct": [
+    0.5978466868400574,
+    0.6258461475372314,
+    0.46381253004074097,
+    0.6036331057548523,
+    0.550677478313446
+   ],
+   "length": [
+    622.6716918945312,
+    269.2008056640625,
+    315.136962890625,
+    141.0220947265625,
+    130.54339599609375
+   ],
+   "latency_s": [
+    4.052459533604218,
+    10.563936137783521,
+    7.975623589771361,
+    7.080800914416386,
+    2.79790382857965
+   ],
+   "cost_usd": [
+    0.0001260257880485526,
+    0.00017251767440967344,
+    0.0007082561353587701,
+    0.00021808255402329185,
+    0.00033421778431037206
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/minimax-m3.1-flash",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "If all bloops are razzies and all razzies are lazzies, are all bloops definitely lazzies?",
+   "ref_tokens": 29.0,
+   "embedding_head": [
+    0.02241078019142151,
+    -0.1099875345826149,
+    -0.042522478848695755,
+    0.02019285224378109,
+    -0.08954659104347229,
+    -0.042380619794130325,
+    0.07283353060483932,
+    -0.035683125257492065
+   ],
+   "query_features": [
+    -1.8437628746032715,
+    0.16976866126060486,
+    0.13772542774677277,
+    0.22925588488578796,
+    0.3187684118747711,
+    0.1444816142320633,
+    0.8656918406486511
+   ],
+   "p_correct": [
+    0.5709646940231323,
+    0.5968098640441895,
+    0.4667094647884369,
+    0.5815775394439697,
+    0.5472182035446167
+   ],
+   "length": [
+    361.0273742675781,
+    265.35723876953125,
+    290.4984130859375,
+    188.45455932617188,
+    184.9185028076172
+   ],
+   "latency_s": [
+    2.6794979530147827,
+    10.493974290238317,
+    7.237122362962738,
+    7.314996229355423,
+    2.9720697615543217
+   ],
+   "cost_usd": [
+    7.393555647030536e-05,
+    0.00017197108483475243,
+    0.0006564440965083608,
+    0.0002902791568320576,
+    0.0004714130384304027
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/minimax-m3.1-flash",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "gemini/gemini-3.1-flash-lite"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "What are the health benefits of green tea? Answer in bullet points.",
+   "ref_tokens": 14.0,
+   "embedding_head": [
+    -0.030460117384791374,
+    0.07109995186328888,
+    0.05620354413986206,
+    0.0006154283764772117,
+    0.06372391432523727,
+    0.16023118793964386,
+    0.04592582583427429,
+    0.05351785942912102
+   ],
+   "query_features": [
+    -2.9353840351104736,
+    0.12844456732273102,
+    0.12487918138504028,
+    0.19499409198760986,
+    0.37421971559524536,
+    0.17746242880821228,
+    0.8499862551689148
+   ],
+   "p_correct": [
+    0.6005290746688843,
+    0.5886685252189636,
+    0.46528610587120056,
+    0.5507740378379822,
+    0.5090988874435425
+   ],
+   "length": [
+    330.4771423339844,
+    261.8603210449219,
+    258.6124267578125,
+    221.70669555664062,
+    221.7164764404297
+   ],
+   "latency_s": [
+    2.5191875931210737,
+    10.430322262983285,
+    6.281390787525481,
+    7.47917691409586,
+    3.0899353398519613
+   ],
+   "cost_usd": [
+    6.693064028179881e-05,
+    0.00016327461959324524,
+    0.0005773220363868488,
+    0.0003362277140176919,
+    0.0005586923959203514
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Solve for x: 3x + 7 = 22",
+   "ref_tokens": 10.0,
+   "embedding_head": [
+    -0.02207583375275135,
+    0.07101137936115265,
+    -0.018688354641199112,
+    0.08254033327102661,
+    -0.00797364953905344,
+    0.06982716172933578,
+    0.02795444056391716,
+    -0.038845378905534744
+   ],
+   "query_features": [
+    -3.423839807510376,
+    0.09816990047693253,
+    0.524684488773346,
+    0.1622442603111267,
+    0.12976394593715668,
+    0.08513735979795456,
+    0.8864168524742126
+   ],
+   "p_correct": [
+    0.6331703662872314,
+    0.6023048758506775,
+    0.46322938799858093,
+    0.56584233045578,
+    0.5127636194229126
+   ],
+   "length": [
+    321.9949035644531,
+    210.40252685546875,
+    248.97320556640625,
+    261.67425537109375,
+    269.4471435546875
+   ],
+   "latency_s": [
+    2.4746775955274822,
+    9.493670852748341,
+    5.992470508866107,
+    7.676514651805736,
+    3.242818831157517
+   ],
+   "cost_usd": [
+    6.499556058074918e-05,
+    0.00013064039251777564,
+    0.0005537229790458519,
+    0.0003951311478300199,
+    0.0006767615766147738
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Describe the difference between TCP and UDP for a beginner.",
+   "ref_tokens": 14.0,
+   "embedding_head": [
+    -0.015429873950779438,
+    0.010129837319254875,
+    0.029289375990629196,
+    -0.05686240643262863,
+    -0.03124529868364334,
+    -0.005950002931058407,
+    0.013871978968381882,
+    0.08505889773368835
+   ],
+   "query_features": [
+    -2.9353840351104736,
+    0.20991270244121552,
+    0.13063453137874603,
+    0.14914698898792267,
+    0.25433531403541565,
+    0.25597047805786133,
+    0.8632959723472595
+   ],
+   "p_correct": [
+    0.6011833548545837,
+    0.5821792483329773,
+    0.4815070629119873,
+    0.5438857078552246,
+    0.5031797885894775
+   ],
+   "length": [
+    324.80303955078125,
+    263.338623046875,
+    251.20396423339844,
+    234.18084716796875,
+    229.09567260742188
+   ],
+   "latency_s": [
+    2.4894131069166354,
+    10.457230794075478,
+    6.0593339413873775,
+    7.540767385724786,
+    3.1135712398140916
+   ],
+   "cost_usd": [
+    6.57958197251582e-05,
+    0.00016416160079441713,
+    0.0005610234188331379,
+    0.00035493894143468407,
+    0.0005771403863378318
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  },
+  {
+   "prompt": "Natalia sold clips to 48 of her friends in April, and then she sold half as many clips in May. How many clips did Natalia sell altogether in April and May?",
+   "ref_tokens": 34.0,
+   "embedding_head": [
+    0.016148291528224945,
+    -0.02935190685093403,
+    0.05849992483854294,
+    0.008521229960024357,
+    -0.04211391881108284,
+    0.05839107930660248,
+    0.07633372396230698,
+    0.06609112024307251
+   ],
+   "query_features": [
+    -1.6009944677352905,
+    0.08376199007034302,
+    0.4848935008049011,
+    0.12893027067184448,
+    0.22221462428569794,
+    0.08019962161779404,
+    0.8690477609634399
+   ],
+   "p_correct": [
+    0.5976508259773254,
+    0.594481348991394,
+    0.445019006729126,
+    0.595986008644104,
+    0.5545706152915955
+   ],
+   "length": [
+    365.6927490234375,
+    224.6824493408203,
+    257.75323486328125,
+    228.24681091308594,
+    225.7155303955078
+   ],
+   "latency_s": [
+    2.7039792043446105,
+    9.75359861966167,
+    6.255637881075824,
+    7.511468391854175,
+    3.102744491023222
+   ],
+   "cost_usd": [
+    7.51669213554065e-05,
+    0.0001497656493797731,
+    0.0005873956678183961,
+    0.00035127741659911826,
+    0.0005749774662641568
+   ],
+   "decisions": {
+    "acc": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning",
+      "nvidia/minimax-m3.1-flash",
+      "nvidia/nemotron-3-ultra",
+      "gemini/gemini-3.1-flash-lite",
+      "gemini/gemini-3.5-flash-lite"
+     ]
+    },
+    "efficient": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    },
+    "balance": {
+     "selected": "nvidia/nemotron-3.5-lightning",
+     "fallback_used": false,
+     "pareto": [
+      "nvidia/nemotron-3.5-lightning"
+     ]
+    }
+   }
+  }
+ ]
+}

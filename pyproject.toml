@@ -21,6 +21,9 @@ dependencies = [
   "prometheus-client>=0.20",
   "aiosqlite>=0.20",
   "cryptography>=43",
+  "numpy>=2.0",
+  "onnxruntime>=1.20",
+  "tokenizers>=0.20",
 ]
 
 [project.optional-dependencies]

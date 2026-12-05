@@ -64,6 +64,7 @@ class RoutingDecision:
     skipped: list[SkippedCandidate] = field(default_factory=list)
     router_version: str | None = None
     fallback_enabled: bool = True
+    extra: dict[str, Any] = field(default_factory=dict)   # learned routing: policy, pareto, routing_ms
 
     @property
     def candidates(self) -> list[ModelConfig]:
@@ -74,7 +75,7 @@ class RoutingDecision:
                 "primary": self.primary.id, "fallbacks": [m.id for m in self.fallbacks],
                 "fallback_enabled": self.fallback_enabled,
                 "skipped": [s.__dict__ for s in self.skipped], "router_version": self.router_version,
-                "estimates": [e.__dict__ for e in self.estimates]}
+                "estimates": [e.__dict__ for e in self.estimates], **self.extra}
 
 
 class BaseRouter(ABC):

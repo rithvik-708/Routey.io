@@ -68,6 +68,19 @@ async def require_inference_key(request: Request) -> RequestContext:
                           key_budget_usd=p.monthly_budget_usd, key_budget_action=p.budget_action)
 
 
+async def require_route_key(request: Request) -> RequestContext:
+    """Routing decisions without execution: ``route_only`` or ``inference`` scope."""
+    gw = get_gateway(request)
+    p = await authenticate(request)
+    if p is None or p.is_platform_admin:
+        raise unauthorized()
+    if not (p.has("route_only") or p.has("inference")) or p.project_id is None:
+        raise forbidden("This API key has neither the 'route_only' nor the 'inference' scope.")
+    _rate_limit(gw, p)
+    return RequestContext(request_id=_request_id(request), api_key_id=p.key_id, org_id=p.org_id,
+                          project_id=p.project_id, environment=p.environment)
+
+
 async def require_admin_key(request: Request) -> Principal:
     """Platform administration (global registry, organizations)."""
     p = await authenticate(request)

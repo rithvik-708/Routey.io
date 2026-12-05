@@ -1,0 +1,12 @@
+{
+  "tau": 0.5,
+  "efficient_alpha": 0.55,
+  "efficient_beta": 0.45,
+  "balance_alpha": 0.4,
+  "balance_beta": 0.25,
+  "balance_omega": 0.35,
+  "fallback": "relax",
+  "escalation_model": null,
+  "use_pareto": true,
+  "use_filter": true
+}

@@ -200,14 +200,17 @@ class Repository:
                     fallback_used=r.fallback_used, n_messages=f.get("n_messages"), input_chars=f.get("input_chars"),
                     has_tools=f.get("has_tools"), has_images=f.get("has_images"), json_mode=f.get("json_mode"),
                     max_output_tokens=f.get("max_output_tokens"), temperature=f.get("temperature"),
-                    tags=r.tags, ignored_params=r.ignored_params))
+                    tags=r.tags, ignored_params=r.ignored_params, policy=r.policy,
+                    predicted_p_correct=r.predicted_p_correct, predicted_output_tokens=r.predicted_output_tokens,
+                    predicted_latency_ms=r.predicted_latency_ms, predicted_cost_usd=r.predicted_cost_usd))
                 await s.flush()
                 s.add(RoutingExecutionRow(
                     request_id=r.request_id, routing_strategy=r.routing_strategy, router_version=r.router_version,
                     selection_reason=r.selection_reason, alias=r.alias, primary_model=r.routed_model,
                     attempted_models=list(dict.fromkeys(a["model_id"] for a in r.attempts if a.get("status") != "skipped")),
                     attempts=r.attempts, skipped_candidates=r.skipped_candidates, selected_model=r.selected_model,
-                    execution_status=r.status, created_at=r.created_at))
+                    execution_status=r.status, created_at=r.created_at, candidates=r.candidates,
+                    pareto_set=r.pareto_set, routing_ms=r.routing_ms, fallback_reason=r.fallback_reason))
                 if r.request_body is not None:
                     s.add(RequestBodyRow(request_id=r.request_id, request=r.request_body, response=r.response_body,
                                          created_at=r.created_at))
@@ -305,10 +308,22 @@ class Repository:
                     "estimated_cost": r.estimated_cost_usd, "price_notional": r.price_notional,
                     "latency_ms": r.latency_ms, "time_to_first_token_ms": r.ttft_ms, "retry_count": r.retry_count,
                     "fallback_used": r.fallback_used, "tags": r.tags,
+                    "policy": r.policy, "predicted": _predicted(r),
                     "routing": None if e is None else {"strategy": e.routing_strategy, "reason": e.selection_reason,
-                                                       "attempts": e.attempts, "skipped": e.skipped_candidates},
+                                                       "router_version": e.router_version,
+                                                       "attempts": e.attempts, "skipped": e.skipped_candidates,
+                                                       "candidates": e.candidates, "pareto": e.pareto_set,
+                                                       "routing_ms": e.routing_ms,
+                                                       "fallback_reason": e.fallback_reason},
                 })
         return out
+
+
+def _predicted(r: InferenceRequestRow) -> dict[str, Any] | None:
+    if r.predicted_p_correct is None and r.predicted_cost_usd is None:
+        return None
+    return {"p_correct": r.predicted_p_correct, "output_tokens": r.predicted_output_tokens,
+            "latency_ms": r.predicted_latency_ms, "cost_usd": r.predicted_cost_usd}
 
 
 def _scoped(base: Any, scope: TenantScope | None) -> list[Any]:

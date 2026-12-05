@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from ...core.request_context import RequestContext
 from ...core.request_validator import ChatCompletionRequest, CompletionRequest
-from ..deps import get_gateway, require_inference_key
+from ..deps import get_gateway, require_inference_key, require_route_key
 from ..streaming import ClosingStreamingResponse
 
 router = APIRouter(prefix="/v1", tags=["inference"])
@@ -35,3 +35,9 @@ async def chat_completions(body: ChatCompletionRequest, request: Request,
 async def completions(body: CompletionRequest, request: Request,
                       ctx: RequestContext = Depends(require_inference_key)):
     return await _respond(request, body, ctx)
+
+
+@router.post("/route")
+async def route(body: ChatCompletionRequest, request: Request, ctx: RequestContext = Depends(require_route_key)):
+    """Which model Routy would use for this request, with predictions; nothing is executed or billed."""
+    return JSONResponse(await get_gateway(request).route(body, ctx), headers={"x-routy-request-id": ctx.request_id})

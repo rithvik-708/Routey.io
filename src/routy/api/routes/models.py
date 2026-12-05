@@ -34,6 +34,15 @@ async def _listing(request: Request, ctx: RequestContext) -> list[dict[str, Any]
         if gw.registry.is_available(alias.model, usable):
             out.append({"id": name, "object": "model", "created": 0, "owned_by": "routy",
                         "routy": {"alias_for": alias.model}})
+    learned = gw.learned
+    if learned is not None and learned.engine is not None:
+        cands = [m for m in learned.engine.artifact.models if gw.registry.is_available(m, usable)]
+        if cands:
+            from ...routing.learned_router import AUTO_MODEL, VIRTUAL_MODELS
+            for name, mode in [*VIRTUAL_MODELS.items(), (AUTO_MODEL, "project default")]:
+                out.append({"id": name, "object": "model", "created": 0, "owned_by": "routy",
+                            "routy": {"learned_policy": mode, "router_version": learned.engine.version,
+                                      "candidates": cands}})
     return out
 
 

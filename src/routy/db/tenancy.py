@@ -25,6 +25,7 @@ from .models import (
     ApiKeyRow,
     AuditLogRow,
     OrganizationRow,
+    PolicyRow,
     ProjectRow,
     ProviderCredentialRow,
 )
@@ -98,6 +99,16 @@ def credential_view(r: ProviderCredentialRow) -> dict[str, Any]:
             "provider": r.provider_id, "base_url": r.base_url, "key_version": r.key_version,
             "secret_hint": f"...{r.secret_hint}" if r.secret_hint else None, "status": r.status,
             "last_checked_at": _iso(r.last_checked_at), "last_error": r.last_error,
+            "created_at": _iso(r.created_at), "updated_at": _iso(r.updated_at)}
+
+
+POLICY_FIELDS = ("alias", "mode", "accuracy_threshold", "candidates", "excluded_models", "max_cost_usd",
+                 "max_latency_ms", "fallback", "escalation_model")
+
+
+def policy_view(r: PolicyRow) -> dict[str, Any]:
+    return {"id": r.id, "object": "policy", "organization_id": r.organization_id, "project_id": r.project_id,
+            **{f: getattr(r, f) for f in POLICY_FIELDS},
             "created_at": _iso(r.created_at), "updated_at": _iso(r.updated_at)}
 
 
@@ -289,6 +300,77 @@ class TenancyRepository:
     async def touch_key(self, key_id: str, at: datetime) -> None:
         async with self.sessions.begin() as s:
             await s.execute(update(ApiKeyRow).where(ApiKeyRow.id == key_id).values(last_used_at=at))
+
+    # ========================================================================= policies
+    async def create_policy(self, scope: TenantScope, *, project_id: str, fields: dict[str, Any],
+                            actor: str) -> PolicyRow:
+        now = _now()
+        row = PolicyRow(id=new_id("pol"), organization_id=scope.org_id, project_id=project_id, created_at=now,
+                        updated_at=now, excluded_models=[], fallback="relax")
+        for k, v in fields.items():
+            setattr(row, k, v)
+        try:
+            async with self.sessions.begin() as s:
+                if await s.scalar(select(ProjectRow.id).where(ProjectRow.id == project_id,
+                                                              ProjectRow.organization_id == scope.org_id)) is None:
+                    raise LookupError(project_id)
+                s.add(row)
+                await s.flush()
+                self._audit(s, scope.org_id, actor, "policy.create", "policy", row.id,
+                            {"project_id": project_id, **fields})
+        except IntegrityError:
+            raise Conflict(f"policy alias {fields.get('alias')!r} already exists in this project") from None
+        return row
+
+    async def list_policies(self, scope: TenantScope, project_id: str | None = None) -> list[PolicyRow]:
+        q = select(PolicyRow).where(PolicyRow.organization_id == scope.org_id)
+        if project_id is not None:
+            q = q.where(PolicyRow.project_id == project_id)
+        async with self.sessions() as s:
+            return list(await s.scalars(q.order_by(PolicyRow.created_at)))
+
+    async def get_policy(self, scope: TenantScope, policy_id: str) -> PolicyRow | None:
+        async with self.sessions() as s:
+            return await s.scalar(select(PolicyRow).where(PolicyRow.id == policy_id,
+                                                          PolicyRow.organization_id == scope.org_id))
+
+    async def find_policy(self, scope: TenantScope, alias: str) -> PolicyRow | None:
+        """Resolve a model alias within the scope's project."""
+        if scope.project_id is None:
+            return None
+        async with self.sessions() as s:
+            return await s.scalar(select(PolicyRow).where(PolicyRow.organization_id == scope.org_id,
+                                                          PolicyRow.project_id == scope.project_id,
+                                                          PolicyRow.alias == alias))
+
+    async def update_policy(self, scope: TenantScope, policy_id: str, changes: dict[str, Any],
+                            actor: str) -> tuple[PolicyRow, dict[str, Any]] | None:
+        try:
+            async with self.sessions.begin() as s:
+                row = await s.scalar(select(PolicyRow).where(PolicyRow.id == policy_id,
+                                                             PolicyRow.organization_id == scope.org_id))
+                if row is None:
+                    return None
+                diff = {k: {"from": getattr(row, k), "to": v} for k, v in changes.items() if getattr(row, k) != v}
+                for k, v in changes.items():
+                    setattr(row, k, v)
+                row.updated_at = _now()
+                await s.flush()
+                self._audit(s, scope.org_id, actor, "policy.update", "policy", policy_id, diff)
+                return row, diff
+        except IntegrityError:
+            raise Conflict(f"policy alias {changes.get('alias')!r} already exists in this project") from None
+
+    async def delete_policy(self, scope: TenantScope, policy_id: str, actor: str) -> bool:
+        async with self.sessions.begin() as s:
+            row = await s.scalar(select(PolicyRow).where(PolicyRow.id == policy_id,
+                                                         PolicyRow.organization_id == scope.org_id))
+            if row is None:
+                return False
+            await s.delete(row)
+            self._audit(s, scope.org_id, actor, "policy.delete", "policy", policy_id,
+                        {"alias": row.alias, "project_id": row.project_id})
+            return True
 
     # ============================================================ provider credentials
     async def upsert_credential(self, scope: TenantScope, *, credential_id: str, provider_id: str,

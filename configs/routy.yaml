@@ -58,6 +58,14 @@ models:
       - {input_per_1m_tokens: 0.05, output_per_1m_tokens: 0.20, effective_from: 2026-11-25, notional: true,
          source: "openrouter:nvidia/nemotron-3.5-lightning (via Orco-ai registry)"}
     metadata: {context_window: 1048576}
+  - id: nvidia/minimax-m3.1-flash
+    provider: nvidia_nim
+    provider_model_id: minimaxai/minimax-m3.1-flash
+    capabilities: {chat: true, streaming: true}
+    pricing:
+      - {input_per_1m_tokens: 0.15, output_per_1m_tokens: 0.60, effective_from: 2026-11-25, notional: true,
+         source: "openrouter:minimax/minimax-m3.1-flash (via Orco-ai registry)"}
+    metadata: {context_window: 1048576}
   - id: nvidia/nemotron-3-ultra
     provider: nvidia_nim
     provider_model_id: nvidia/nemotron-3-ultra-550b-a55b

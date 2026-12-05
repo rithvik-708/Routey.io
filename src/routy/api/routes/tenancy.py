@@ -200,6 +200,7 @@ async def patch_project(project_id: str, body: ProjectPatch, request: Request,
     if row is None:
         raise not_found("Project")
     gw.finance.invalidate()
+    gw.invalidate_policies()
     return project_view(row)
 
 
@@ -453,3 +454,132 @@ async def aggregate_usage(body: AggregateRequest, request: Request, _p: Principa
         d = today - timedelta(days=i)
         out[d.isoformat()] = await gw.finance_repo.aggregate_day(d)
     return {"aggregated": out}
+
+
+# ======================================================================= org: routing policies
+_ALIAS_RE = r"^[a-z0-9][a-z0-9._-]{0,99}$"
+
+
+class PolicyFields(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: PolicyName | None = None
+    accuracy_threshold: float | None = Field(None, ge=0.0, le=1.0)
+    candidates: list[str] | None = Field(None, min_length=1, max_length=100)
+    excluded_models: list[str] | None = Field(None, max_length=100)
+    max_cost_usd: float | None = Field(None, gt=0)
+    max_latency_ms: float | None = Field(None, gt=0)
+    fallback: Literal["relax", "escalate"] | None = None
+    escalation_model: str | None = None
+
+
+class PolicyCreate(PolicyFields):
+    project_id: str
+    alias: str = Field(pattern=_ALIAS_RE)
+    mode: PolicyName = "balance"
+
+
+class PolicyPatch(PolicyFields):
+    alias: str | None = Field(None, pattern=_ALIAS_RE)
+
+
+def _validate_policy(request: Request, merged: dict[str, Any]) -> None:
+    """Reject policies that could never route as written; no silent coercion."""
+    gw = get_gateway(request)
+    alias = merged.get("alias")
+    if alias is not None:
+        if alias.startswith("routy") or alias in gw.registry.aliases or alias in gw.registry:
+            raise InvalidRequestError(f"alias {alias!r} collides with a built-in model, alias or the routy/ namespace",
+                                      param="alias")
+    learned = gw.learned
+    routable = set(learned.engine.artifact.models) if learned is not None and learned.engine is not None else set()
+    for mid in merged.get("candidates") or []:
+        if mid not in routable:
+            raise InvalidRequestError(f"candidate {mid!r} is not a profiled (routable) model of the active router",
+                                      param="candidates")
+    for mid in merged.get("excluded_models") or []:
+        if mid not in gw.registry:
+            raise InvalidRequestError(f"unknown model {mid!r}", param="excluded_models")
+    esc = merged.get("escalation_model")
+    if esc is not None and esc not in gw.registry:
+        raise InvalidRequestError(f"unknown model {esc!r}", param="escalation_model")
+    if merged.get("fallback") == "escalate" and not esc:
+        raise InvalidRequestError("fallback 'escalate' requires escalation_model", param="escalation_model")
+
+
+def _policy_cols(body: BaseModel) -> dict[str, Any]:
+    d = body.model_dump(exclude_unset=True)
+    d.pop("project_id", None)
+    if "excluded_models" in d and d["excluded_models"] is None:
+        d["excluded_models"] = []
+    return d
+
+
+@org_admin.get("/policies")
+async def list_policies(request: Request, a: OrgActor = Depends(require_org_admin), project_id: str | None = None):
+    from ...db.tenancy import policy_view
+
+    rows = await get_gateway(request).tenancy.list_policies(a.scope, project_id)
+    return {"object": "list", "data": [policy_view(r) for r in rows]}
+
+
+@org_admin.post("/policies", status_code=201)
+async def create_policy(body: PolicyCreate, request: Request, a: OrgActor = Depends(require_org_admin)):
+    from ...db.tenancy import policy_view
+
+    fields = _policy_cols(body)
+    fields.setdefault("mode", body.mode)
+    _validate_policy(request, {"fallback": "relax", **fields})
+    gw = get_gateway(request)
+    try:
+        row = await gw.tenancy.create_policy(a.scope, project_id=body.project_id, fields=fields, actor=a.actor)
+    except LookupError:
+        raise not_found("Project") from None
+    except Conflict as e:
+        raise _conflict(e) from None
+    gw.invalidate_policies()
+    return policy_view(row)
+
+
+@org_admin.get("/policies/{policy_id}")
+async def get_policy(policy_id: str, request: Request, a: OrgActor = Depends(require_org_admin)):
+    from ...db.tenancy import policy_view
+
+    row = await get_gateway(request).tenancy.get_policy(a.scope, policy_id)
+    if row is None:
+        raise not_found("Policy")
+    return policy_view(row)
+
+
+@org_admin.patch("/policies/{policy_id}")
+async def patch_policy(policy_id: str, body: PolicyPatch, request: Request, a: OrgActor = Depends(require_org_admin),
+                       dry_run: bool = False):
+    """Change a policy. Every change is audited and the diff is returned; ``dry_run=true`` previews it."""
+    from ...db.tenancy import POLICY_FIELDS, policy_view
+
+    gw = get_gateway(request)
+    row = await gw.tenancy.get_policy(a.scope, policy_id)
+    if row is None:
+        raise not_found("Policy")
+    changes = _policy_cols(body)
+    current = {f: getattr(row, f) for f in POLICY_FIELDS}
+    _validate_policy(request, {**current, **changes, "alias": changes.get("alias")})
+    if dry_run:
+        diff = {k: {"from": current[k], "to": v} for k, v in changes.items() if current[k] != v}
+        return {"dry_run": True, "policy": policy_view(row), "diff": diff}
+    try:
+        res = await gw.tenancy.update_policy(a.scope, policy_id, changes, actor=a.actor)
+    except Conflict as e:
+        raise _conflict(e) from None
+    if res is None:
+        raise not_found("Policy")
+    gw.invalidate_policies()
+    return {"dry_run": False, "policy": policy_view(res[0]), "diff": res[1]}
+
+
+@org_admin.delete("/policies/{policy_id}")
+async def delete_policy(policy_id: str, request: Request, a: OrgActor = Depends(require_org_admin)):
+    gw = get_gateway(request)
+    if not await gw.tenancy.delete_policy(a.scope, policy_id, actor=a.actor):
+        raise not_found("Policy")
+    gw.invalidate_policies()
+    return {"id": policy_id, "object": "policy", "deleted": True}

@@ -1,0 +1,38 @@
+{
+ "router_version": "v0.1",
+ "created_at": "2026-12-05T10:19:53.343266+00:00",
+ "source": "Orco-ai Fused MF + FLARE (inference port; weights unchanged)",
+ "orco_run_id": "20261125-183424_train_fused_7dccc4",
+ "models": [
+  "nvidia/nemotron-3.5-lightning",
+  "nvidia/minimax-m3.1-flash",
+  "nvidia/nemotron-3-ultra",
+  "gemini/gemini-3.1-flash-lite",
+  "gemini/gemini-3.5-flash-lite"
+ ],
+ "query_dim": 391,
+ "latent_dim": 64,
+ "training_data": "200 prompts (GSM8K, MMLU, ARC, MBPP, open-ended) x 5 models",
+ "orco_test_metrics": null,
+ "limitations": [
+  "5 candidate models only",
+  "200 training prompts",
+  "no uncertainty calibration (ECE) measured",
+  "latency fits from one profiling run on one network"
+ ],
+ "files": {
+  "cost.json": "7fe207bf0901f22632b3d640f76fb3ff18e1e5b2e1bf724ed84f8fc2c3406b86",
+  "encoder.onnx": "a535f2da1e40d893a5481714c90da7160675b340d5acce86661ab2d00bfaad5b",
+  "latency.json": "168986a0ba4f036ede4f5844861359b708e4bcffd5917ad0a05a7544c3460bdf",
+  "model_index.json": "5bf82bbe6941f108466563dcd2cd302a3be84c3a1a36354dceffeb48b1dea7cf",
+  "normalizer.json": "d2a2366b4c3032056a1745323f1fc50378653478fdbc79f61a7b0e26bd16c7fd",
+  "preprocessor.json": "3945db45f07a3ab97e6556b661b3ae32aab8a6d3b64b59a3583af3ecf47add4f",
+  "router.npz": "34312142645e95b2fb6789b01f6a91ae83b0dbdee7954633fc5f91317311fe88",
+  "routing_params.json": "74fb89b13f673fb343b5888d16c3c395794f5071e9cef73c7f4c5ad7f119584d",
+  "tokenizer.json": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0"
+ },
+ "versions": {
+  "torch": "2.14.1+cu126",
+  "numpy": "2.4.6"
+ }
+}

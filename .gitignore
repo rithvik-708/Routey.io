@@ -16,3 +16,6 @@ dashboard/node_modules/
 dashboard/.next/
 dashboard/tsconfig.tsbuildinfo
 _venv-package-lists/
+
+# Router encoder (90 MB): regenerate with scripts/export_orco_router.py
+artifacts/*/encoder.onnx

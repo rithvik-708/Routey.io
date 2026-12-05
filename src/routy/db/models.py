@@ -122,6 +122,12 @@ class InferenceRequestRow(Base):
     temperature: Mapped[float | None] = mapped_column(Float)
     tags: Mapped[dict] = mapped_column(JSON, default=dict)
     ignored_params: Mapped[list] = mapped_column(JSON, default=list)
+    # learned routing (Phase 2C): the router's predictions for the model that was selected
+    policy: Mapped[str | None] = mapped_column(String(32))
+    predicted_p_correct: Mapped[float | None] = mapped_column(Float)
+    predicted_output_tokens: Mapped[float | None] = mapped_column(Float)
+    predicted_latency_ms: Mapped[float | None] = mapped_column(Float)
+    predicted_cost_usd: Mapped[float | None] = mapped_column(Float)
 
 
 class RoutingExecutionRow(Base):
@@ -140,6 +146,10 @@ class RoutingExecutionRow(Base):
     selected_model: Mapped[str | None] = mapped_column(String(200))
     execution_status: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    candidates: Mapped[list] = mapped_column(JSON, default=list)       # per-candidate predictions
+    pareto_set: Mapped[list] = mapped_column(JSON, default=list)
+    routing_ms: Mapped[float | None] = mapped_column(Float)
+    fallback_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class RequestBodyRow(Base):
@@ -350,3 +360,67 @@ class UsageDailyRow(Base):
     savings_requests: Mapped[int] = mapped_column(Integer, default=0)
     cached_requests: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ============================================================================ routing (Phase 2C)
+class PolicyRow(Base):
+    """A project's named routing policy, used as a model alias (``"model": "<alias>"``)."""
+
+    __tablename__ = "policies"
+    __table_args__ = (UniqueConstraint("project_id", "alias", name="uq_policy_project_alias"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    alias: Mapped[str] = mapped_column(String(100))
+    mode: Mapped[str] = mapped_column(String(16))                       # acc | efficient | balance
+    accuracy_threshold: Mapped[float | None] = mapped_column(Float)
+    candidates: Mapped[list | None] = mapped_column(JSON)               # None = every routable model
+    excluded_models: Mapped[list] = mapped_column(JSON, default=list)
+    max_cost_usd: Mapped[float | None] = mapped_column(Float)
+    max_latency_ms: Mapped[float | None] = mapped_column(Float)
+    fallback: Mapped[str] = mapped_column(String(16), default="relax")  # relax | escalate
+    escalation_model: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class FeedbackRow(Base):
+    __tablename__ = "feedback"
+    __table_args__ = (UniqueConstraint("request_id", "api_key_id", name="uq_feedback_request_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    organization_id: Mapped[str] = mapped_column(String(32), index=True)
+    project_id: Mapped[str | None] = mapped_column(String(32))
+    api_key_id: Mapped[str | None] = mapped_column(String(64))
+    score: Mapped[float | None] = mapped_column(Float)                  # 0..1
+    thumbs: Mapped[str | None] = mapped_column(String(8))               # up | down
+    label: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(16), default="user")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ShadowResultRow(Base):
+    """What the learned router would have chosen for a pinned request (predictions only; the
+    shadow candidate is never called)."""
+
+    __tablename__ = "shadow_results"
+    __table_args__ = (Index("ix_shadow_org_created", "organization_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    request_id: Mapped[str] = mapped_column(String(64), unique=True)
+    organization_id: Mapped[str] = mapped_column(String(32))
+    project_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    router_version: Mapped[str] = mapped_column(String(32))
+    policy: Mapped[str] = mapped_column(String(16))
+    actual_model: Mapped[str] = mapped_column(String(200))
+    shadow_model: Mapped[str] = mapped_column(String(200))
+    predicted_p_actual: Mapped[float | None] = mapped_column(Float)
+    predicted_p_shadow: Mapped[float | None] = mapped_column(Float)
+    predicted_cost_actual_usd: Mapped[float | None] = mapped_column(Float)
+    predicted_cost_shadow_usd: Mapped[float | None] = mapped_column(Float)
+    predicted_latency_actual_ms: Mapped[float | None] = mapped_column(Float)
+    predicted_latency_shadow_ms: Mapped[float | None] = mapped_column(Float)
+    actual_model_scored: Mapped[bool] = mapped_column(Boolean, default=True)

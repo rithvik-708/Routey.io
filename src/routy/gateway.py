@@ -44,6 +44,14 @@ from .resilience.fallback import EndpointChecker, ExecutionTrace, Executor, Stre
 from .resilience.retry import RetryBudget, RetryPolicy
 from .resilience.timeout import Deadline
 from .routing.base import BaseRouter, RoutingContext, RoutingDecision
+from .routing.learned_router import (
+    AUTO_MODEL,
+    PROJECT_DEFAULTS,
+    VIRTUAL_MODELS,
+    LearnedEngine,
+    LearnedRouter,
+    Policy,
+)
 from .routing.static_router import StaticRouter
 from .services.byok import BASE_URL_OVERRIDABLE, TenantProviderResolver, tenant_provider_config
 from .services.finance import FinanceHandle, FinanceService
@@ -53,6 +61,25 @@ from .telemetry.metrics import Metrics
 from .telemetry.usage import TelemetryRecord
 
 log = logging.getLogger(__name__)
+
+_ENGINES: dict[tuple[str, int], LearnedEngine | None] = {}
+
+
+def load_learned_engine(settings: Settings) -> LearnedEngine | None:
+    """Load (once per process) the router artifact; None if disabled or unavailable."""
+    if not settings.learned_routing:
+        return None
+    key = (settings.router_artifact, settings.router_threads)
+    if key not in _ENGINES:
+        try:
+            _ENGINES[key] = LearnedEngine.load(settings.router_artifact, threads=settings.router_threads)
+            log.info("learned router loaded", extra={"router_version": _ENGINES[key].version,  # type: ignore[union-attr]
+                                                     "path": settings.router_artifact})
+        except Exception as e:
+            log.warning("learned routing disabled: router artifact not loadable",
+                        extra={"path": settings.router_artifact, "detail": f"{type(e).__name__}: {e}"[:300]})
+            _ENGINES[key] = None
+    return _ENGINES[key]
 
 
 def model_provider_problems(model: ModelConfig, provider: BaseLLMProvider) -> list[str]:
@@ -98,7 +125,13 @@ class Gateway:
         self.registry = ModelRegistry(provider_available=self.providers.is_usable,
                                       known_providers=self.providers.ids,
                                       aliases=self.config.aliases, fallback_policy=self.config.fallback)
-        self.router: BaseRouter = router or StaticRouter(self.registry)
+        self.static_router = StaticRouter(self.registry)
+        self.learned: LearnedRouter | None = None
+        if router is None:
+            self.learned = LearnedRouter(self.registry, self.static_router, load_learned_engine(settings),
+                                         self._policy_lookup, metrics=self.metrics)
+        self.router: BaseRouter = router or self.learned  # type: ignore[assignment]
+        self._policy_cache: dict[tuple[str, str, str], tuple[float, Policy | None]] = {}
         self._dns_resolver = dns_resolver
         policy = RetryPolicy(max_retries=settings.max_retries, base_delay=settings.retry_base_delay,
                              max_delay=settings.retry_max_delay, max_retry_after=settings.max_retry_after,
@@ -186,6 +219,17 @@ class Gateway:
         return {"ready": all(checks.values()), "checks": checks, "available_models": available}
 
     # --------------------------------------------------------------- inference
+    async def route(self, body: AnyRequest, ctx: RequestContext) -> dict[str, Any]:
+        """The routing decision for a request, without calling any model (``POST /v1/route``)."""
+        features = RequestFeatures.from_request(body)
+        tenant = await self.tenant_providers.for_org(ctx.org_id)
+        rctx = RoutingContext(request_id=ctx.request_id, requested_model=body.model, request=body, features=features,
+                              api_key_id=ctx.api_key_id, options=body.routy, org_id=ctx.org_id,
+                              project_id=ctx.project_id, provider_usable=tenant.is_usable if tenant else None)
+        decision = await self.router.select_model(rctx)
+        return {"object": "routing.decision", "request_id": ctx.request_id, "requested_model": body.model,
+                **decision.to_dict()}
+
     async def infer(self, body: AnyRequest, ctx: RequestContext) -> InferenceResult:
         features = RequestFeatures.from_request(body)
         rec = TelemetryRecord(request_id=ctx.request_id, created_at=ctx.started_at, endpoint=features.endpoint,
@@ -345,8 +389,47 @@ class Gateway:
         return gen()
 
     # ----------------------------------------------------------------- helpers
+    async def _policy_lookup(self, ctx: RoutingContext) -> Policy | None:
+        """Project policies by alias; for virtual models, the project's defaults. TTL-cached."""
+        if ctx.org_id is None or ctx.project_id is None:
+            return None
+        virtual = ctx.requested_model in VIRTUAL_MODELS or ctx.requested_model == AUTO_MODEL
+        alias = PROJECT_DEFAULTS if virtual else ctx.requested_model
+        key = (ctx.org_id, ctx.project_id, alias)
+        now = time.monotonic()
+        hit = self._policy_cache.get(key)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+        scope = TenantScope(ctx.org_id, ctx.project_id)
+        pol: Policy | None = None
+        if virtual:
+            prj = await self.tenancy.get_project(scope, ctx.project_id)
+            if prj is not None:
+                pol = Policy(mode=prj.default_policy or "balance", alias=PROJECT_DEFAULTS,
+                             escalation_model=prj.escalation_model)
+        else:
+            row = await self.tenancy.find_policy(scope, alias)
+            if row is not None:
+                pol = Policy(mode=row.mode, alias=row.alias, accuracy_threshold=row.accuracy_threshold,
+                             candidates=tuple(row.candidates) if row.candidates is not None else None,
+                             excluded=tuple(row.excluded_models or ()), max_cost_usd=row.max_cost_usd,
+                             max_latency_ms=row.max_latency_ms, fallback=row.fallback,
+                             escalation_model=row.escalation_model)
+        if len(self._policy_cache) > 10_000:
+            self._policy_cache.clear()
+        self._policy_cache[key] = (now + self.settings.auth_cache_ttl, pol)
+        return pol
+
+    def invalidate_policies(self) -> None:
+        self._policy_cache.clear()
+
     @staticmethod
     def _apply_decision(rec: TelemetryRecord, d: RoutingDecision) -> None:
+        rec.policy = d.extra.get("policy")
+        rec.candidates = [e.__dict__ for e in d.estimates]
+        rec.pareto_set = list(d.extra.get("pareto") or [])
+        rec.routing_ms = d.extra.get("routing_ms")
+        rec.fallback_reason = d.extra.get("fallback_reason")
         rec.routed_model = d.primary.id
         rec.routing_strategy = d.strategy
         rec.router_version = d.router_version
@@ -365,6 +448,12 @@ class Gateway:
             rec.selected_model = trace.model.id
             rec.provider_id = trace.provider
             rec.provider_model_id = trace.model.provider_model_id
+            est = next((c for c in rec.candidates if c.get("model_id") == trace.model.id), None)
+            if est is not None:  # the router's prediction for the model that actually answered
+                rec.predicted_p_correct = est.get("p_correct")
+                rec.predicted_output_tokens = est.get("expected_output_tokens")
+                rec.predicted_latency_ms = est.get("expected_latency_ms")
+                rec.predicted_cost_usd = est.get("estimated_cost_usd")
         elif trace.attempts:
             last = trace.attempts[-1]
             rec.provider_id = last.provider

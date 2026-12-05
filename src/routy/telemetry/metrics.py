@@ -38,6 +38,14 @@ class Metrics:
                                          ["scope"], registry=r)
         self.budget_soft_limits = Counter("routy_budget_soft_limit_total", "Budgets crossing 80% of their limit",
                                           ["scope"], registry=r)
+        self.routing_seconds = Histogram("routy_routing_duration_seconds", "Learned routing decision time",
+                                         ["policy"], registry=r,
+                                         buckets=(0.002, 0.005, 0.01, 0.015, 0.025, 0.05, 0.1, 0.25, 1.0))
+        self.routing_low_confidence = Counter("routy_routing_low_confidence_total",
+                                              "Learned decisions where no candidate reached the accuracy threshold",
+                                              ["policy"], registry=r)
+        self.shadow_predictions = Counter("routy_shadow_predictions_total", "Shadow-mode predictions recorded",
+                                          registry=r)
         self.ledger_failures = Counter("routy_ledger_failures_total", "Ledger settlement failures", registry=r)
 
     def provider_error(self, provider: str, kind: str) -> None:

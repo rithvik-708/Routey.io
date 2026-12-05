@@ -52,6 +52,16 @@ class TelemetryRecord:
     alias: str | None = None
     attempts: list[dict[str, Any]] = field(default_factory=list)
     skipped_candidates: list[dict[str, Any]] = field(default_factory=list)
+    # learned routing (Phase 2C)
+    policy: str | None = None
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    pareto_set: list[str] = field(default_factory=list)
+    routing_ms: float | None = None
+    fallback_reason: str | None = None
+    predicted_p_correct: float | None = None
+    predicted_output_tokens: float | None = None
+    predicted_latency_ms: float | None = None
+    predicted_cost_usd: float | None = None
     # opt-in only (ROUTY_LOG_PROMPTS)
     request_body: dict[str, Any] | None = None
     response_body: dict[str, Any] | None = None
