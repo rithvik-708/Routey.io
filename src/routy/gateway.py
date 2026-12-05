@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator
@@ -32,6 +33,7 @@ from .core.security import (
     check_endpoint_resolves_safely,
 )
 from .db.engine import aping, make_async_engine, upgrade_head
+from .db.finance import FinanceRepository
 from .db.repository import Repository
 from .db.tenancy import TenancyRepository, TenantScope, credential_view
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
@@ -44,6 +46,7 @@ from .resilience.timeout import Deadline
 from .routing.base import BaseRouter, RoutingContext, RoutingDecision
 from .routing.static_router import StaticRouter
 from .services.byok import BASE_URL_OVERRIDABLE, TenantProviderResolver, tenant_provider_config
+from .services.finance import FinanceHandle, FinanceService
 from .telemetry.collector import TelemetryCollector
 from .telemetry.cost import estimate_cost
 from .telemetry.metrics import Metrics
@@ -109,6 +112,11 @@ class Gateway:
         self.executor = Executor(self.providers, policy, budget, default_timeout=settings.default_timeout,
                                  endpoint_checker=endpoint_checker or self._endpoint_check, metrics=self.metrics,
                                  **kwargs)
+        self.finance_repo = FinanceRepository(self.engine, settings.database_url)
+        self.finance = FinanceService(self.finance_repo, self.tenancy, self.registry, metrics=self.metrics,
+                                      default_output_cap=settings.budget_default_output_cap,
+                                      reservation_ttl_s=settings.budget_reservation_ttl, cache_ttl=settings.auth_cache_ttl)
+        self._sweeper: asyncio.Task[None] | None = None
         self.collector = TelemetryCollector(self.repo, self.metrics, enabled=settings.enable_telemetry,
                                             queue_size=settings.telemetry_queue_size)
         self.ready = False
@@ -142,6 +150,7 @@ class Gateway:
             if not progressed:
                 raise RuntimeError(f"fallback cycle among models: {sorted(pending)}")
         self.collector.start()
+        self._sweeper = asyncio.create_task(self._sweep_loop(), name="routy-budget-sweeper")
         self.ready = True
         usable = sorted(p.config.id for p in self.providers.all() if self.providers.is_usable(p.config.id))
         log.info("gateway ready", extra={"providers_usable": usable, "models_available": len(self.registry.available()),
@@ -149,9 +158,23 @@ class Gateway:
         if not usable:
             log.warning("no provider has credentials configured; set provider API keys (see .env.example)")
 
+    async def _sweep_loop(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.finance.sweep()
+            except Exception:  # pragma: no cover - keep the loop alive
+                log.exception("budget reservation sweep failed")
+
     async def shutdown(self) -> None:
         self.ready = False
+        if self._sweeper is not None:
+            self._sweeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._sweeper
+        await self.finance.flush()
         await self.collector.stop()
+        await self.finance_repo.dispose()
         if self._own_client:
             await self.http.aclose()
         await self.engine.dispose()
@@ -174,12 +197,17 @@ class Gateway:
             rec.request_body = body.model_dump(mode="json", exclude_none=True)
         trace = ExecutionTrace()
         decision: RoutingDecision | None = None
+        fin: FinanceHandle | None = None
+        tenant = None
         try:
             tenant = await self.tenant_providers.for_org(ctx.org_id)
-            decision = await self.router.select_model(RoutingContext(
+            rctx = RoutingContext(
                 request_id=ctx.request_id, requested_model=body.model, request=body, features=features,
                 api_key_id=ctx.api_key_id, options=body.routy, org_id=ctx.org_id, project_id=ctx.project_id,
-                provider_usable=tenant.is_usable if tenant else None))
+                provider_usable=tenant.is_usable if tenant else None)
+            decision = await self.router.select_model(rctx)
+            if ctx.org_id is not None:
+                fin, decision = await self.finance.prepare(ctx, body, decision, rctx)
             self._apply_decision(rec, decision)
             limit = self.settings.request_deadline
             if body.routy and body.routy.timeout:
@@ -188,18 +216,22 @@ class Gateway:
             if body.stream:
                 handle = await self.executor.execute_stream(body, decision, ctx.request_id, deadline, trace, tenant)
                 self._apply_trace(rec, trace)
-                return InferenceResult(None, self._stream(body, ctx, handle, trace, rec), self._headers(trace, decision))
+                return InferenceResult(None, self._stream(body, ctx, handle, trace, rec, fin, tenant),
+                                       self._headers(trace, decision, fin))
             resp = await self.executor.execute(body, decision, ctx.request_id, deadline, trace, tenant)
         except ProviderError as e:
             self._fail(rec, trace, e.to_gateway_error(), e.kind.value, ctx)
+            self._settle(fin, rec, None, None, tenant)
             raise e.to_gateway_error() from None
         except GatewayError as e:
             self._fail(rec, trace, e, e.code or "gateway_error", ctx)
+            self._settle(fin, rec, None, None, tenant)
             raise
         except Exception:
             log.exception("unexpected error during inference")
             err = GatewayError(500, "Internal gateway error.", code="internal_error")
             self._fail(rec, trace, err, "internal_error", ctx)
+            self._settle(fin, rec, None, None, tenant)
             raise err from None
 
         assert trace.model is not None
@@ -211,13 +243,26 @@ class Gateway:
         if self.settings.log_prompts:
             rec.response_body = out
         self.collector.record(rec)
+        self._settle(fin, rec, trace.model, _output_chars(out), tenant)
         log.info("inference succeeded", extra={"model": trace.model.id, "provider": trace.provider,
                                                "latency_ms": rec.latency_ms, "retries": trace.retry_count,
                                                "fallback_used": trace.fallback_used})
-        return InferenceResult(out, None, self._headers(trace, decision))
+        return InferenceResult(out, None, self._headers(trace, decision, fin))
+
+    def _settle(self, fin: FinanceHandle | None, rec: TelemetryRecord, model: ModelConfig | None,
+                output_chars: int | None, tenant: Any) -> None:
+        if fin is None:
+            return
+        try:
+            key_source = None
+            if rec.provider_id:
+                key_source = tenant.source_of(rec.provider_id) if tenant is not None else "platform"
+            self.finance.settle_later(fin, self.finance.ledger_entry(fin, rec, model, output_chars, key_source))
+        except Exception:  # pragma: no cover - accounting must never break a response
+            log.exception("could not schedule ledger settlement")
 
     def _stream(self, body: AnyRequest, ctx: RequestContext, handle: StreamHandle, trace: ExecutionTrace,
-                rec: TelemetryRecord) -> AsyncIterator[bytes]:
+                rec: TelemetryRecord, fin: FinanceHandle | None = None, tenant: Any = None) -> AsyncIterator[bytes]:
         assert trace.model is not None
         model_id, endpoint = trace.model.id, rec.endpoint
         created = int(time.time())
@@ -230,9 +275,10 @@ class Gateway:
             status = "client_disconnected"
             error_type: str | None = None
             collected: list[str] = []
+            out_chars = 0
 
             def take(ev: StreamEvent, at: float) -> bytes | None:
-                nonlocal usage, finish, ttft
+                nonlocal usage, finish, ttft, out_chars
                 if ev.usage is not None:
                     usage = ev.usage
                 if ev.finish_reason:
@@ -241,8 +287,10 @@ class Gateway:
                     return None
                 if ttft is None and _has_output(ev.chunk):
                     ttft = (at - ctx.t0) * 1000
+                texts = _chunk_text(ev.chunk)
+                out_chars += sum(len(t) for t in texts)
                 if log_bodies:
-                    collected.extend(_chunk_text(ev.chunk))
+                    collected.extend(texts)
                 return sse(normalize_chunk(ev.chunk, request_id=ctx.request_id, model_id=model_id,
                                            endpoint=endpoint, created=created))
 
@@ -290,6 +338,7 @@ class Gateway:
                 if log_bodies:
                     rec.response_body = {"streamed_text": "".join(collected)}
                 self.collector.record(rec)
+                self._settle(fin, rec, trace.model, out_chars, tenant)
                 log.info("stream finished", extra={"model": model_id, "status": status,
                                                    "latency_ms": rec.latency_ms, "ttft_ms": rec.ttft_ms})
 
@@ -348,7 +397,7 @@ class Gateway:
                                                "error_type": error_type, "attempts": len(trace.attempts)})
 
     @staticmethod
-    def _headers(trace: ExecutionTrace, decision: RoutingDecision) -> dict[str, str]:
+    def _headers(trace: ExecutionTrace, decision: RoutingDecision, fin: FinanceHandle | None = None) -> dict[str, str]:
         h = {"x-routy-routing-strategy": decision.strategy,
              "x-routy-fallback": "1" if trace.fallback_used else "0",
              "x-routy-retries": str(trace.retry_count)}
@@ -358,6 +407,8 @@ class Gateway:
             h["x-routy-provider"] = trace.provider
         if trace.ignored_params:
             h["x-routy-ignored-params"] = ",".join(sorted(trace.ignored_params))
+        if fin is not None and fin.downgraded:
+            h["x-routy-budget-downgraded"] = "1"
         return h
 
     # -------------------------------------------------------------------- admin
@@ -531,6 +582,16 @@ def _has_output(chunk: dict[str, Any]) -> bool:
         if d.get("content") or d.get("tool_calls") or c.get("text"):
             return True
     return False
+
+
+def _output_chars(out: dict[str, Any]) -> int:
+    n = 0
+    for c in out.get("choices") or []:
+        msg = c.get("message") or {}
+        n += len(msg.get("content") or c.get("text") or "")
+        for tc in msg.get("tool_calls") or []:
+            n += len((tc.get("function") or {}).get("arguments") or "")
+    return n
 
 
 def _chunk_text(chunk: dict[str, Any]) -> list[str]:

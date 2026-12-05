@@ -23,6 +23,8 @@ class RequestContext:
     org_id: str | None = None
     project_id: str | None = None
     environment: str = "live"
+    key_budget_usd: float | None = None
+    key_budget_action: str | None = None
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     t0: float = field(default_factory=time.perf_counter)
 

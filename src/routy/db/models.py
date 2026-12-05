@@ -166,6 +166,8 @@ class OrganizationRow(Base):
     name: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(16), default="active")          # active | suspended
     allow_platform_keys: Mapped[bool] = mapped_column(Boolean, default=False)  # may use env provider keys
+    monthly_budget_usd: Mapped[float | None] = mapped_column(Float)
+    budget_action: Mapped[str | None] = mapped_column(String(16))              # reject | downgrade
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -186,6 +188,8 @@ class ProjectRow(Base):
     shadow_mode: Mapped[bool] = mapped_column(Boolean, default=False)
     cache_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     cache_ttl_s: Mapped[int | None] = mapped_column(Integer)
+    monthly_budget_usd: Mapped[float | None] = mapped_column(Float)
+    budget_action: Mapped[str | None] = mapped_column(String(16))              # reject | downgrade
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -250,3 +254,99 @@ class AuditLogRow(Base):
     target_id: Mapped[str | None] = mapped_column(String(200))
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+# ============================================================================ finance (Phase 2B)
+class UsageLedgerRow(Base):
+    """Append-only financial record: one row per completed request (never updated or deleted).
+
+    ``cost_usd`` is the actual cost: usage x the price effective at request time. ``usage_source``
+    says whether the usage was provider-reported or estimated (flagged everywhere it is shown).
+    Savings are only computed from provider-reported usage and a priced baseline."""
+
+    __tablename__ = "usage_ledger"
+    __table_args__ = (Index("ix_ledger_org_created", "organization_id", "created_at"),
+                      Index("ix_ledger_project_created", "project_id", "created_at"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    request_id: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    organization_id: Mapped[str] = mapped_column(String(32))
+    project_id: Mapped[str | None] = mapped_column(String(32))
+    api_key_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    model_id: Mapped[str | None] = mapped_column(String(200))
+    provider_id: Mapped[str | None] = mapped_column(String(64))
+    key_source: Mapped[str | None] = mapped_column(String(16))          # platform | byok
+    status: Mapped[str] = mapped_column(String(32))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    usage_source: Mapped[str] = mapped_column(String(16))               # provider | estimated | none
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    price_input_per_1m: Mapped[float | None] = mapped_column(Float)
+    price_output_per_1m: Mapped[float | None] = mapped_column(Float)
+    price_effective_from: Mapped[date | None] = mapped_column(Date)
+    price_notional: Mapped[bool | None] = mapped_column(Boolean)
+    baseline_model: Mapped[str | None] = mapped_column(String(200))
+    baseline_cost_usd: Mapped[float | None] = mapped_column(Float)
+    savings_usd: Mapped[float | None] = mapped_column(Float)
+    reserved_usd: Mapped[float | None] = mapped_column(Float)
+    cached: Mapped[bool] = mapped_column(Boolean, default=False)
+    budget_downgraded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BudgetPeriodRow(Base):
+    """Spend accounting for one scope (org | project | key) in one calendar month (UTC)."""
+
+    __tablename__ = "budget_periods"
+    __table_args__ = (UniqueConstraint("scope_type", "scope_id", "period", name="uq_budget_scope_period"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[str] = mapped_column(String(32), index=True)
+    scope_type: Mapped[str] = mapped_column(String(16))
+    scope_id: Mapped[str] = mapped_column(String(64))
+    period: Mapped[str] = mapped_column(String(7))                       # YYYY-MM
+    limit_usd: Mapped[float | None] = mapped_column(Float)
+    spent_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    reserved_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    soft_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BudgetReservationRow(Base):
+    __tablename__ = "budget_reservations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(64), index=True)
+    organization_id: Mapped[str] = mapped_column(String(32))
+    amount_usd: Mapped[float] = mapped_column(Float)
+    period_ids: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16), index=True)          # held | settled | released | expired
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class UsageDailyRow(Base):
+    """Daily rollup of the ledger (rebuilt idempotently by the aggregation job)."""
+
+    __tablename__ = "usage_daily"
+    __table_args__ = (UniqueConstraint("day", "organization_id", "project_id", "api_key_id", "model_id",
+                                       "provider_id", name="uq_usage_daily_dims"),
+                      Index("ix_usage_daily_org_day", "organization_id", "day"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    day: Mapped[date] = mapped_column(Date)
+    organization_id: Mapped[str] = mapped_column(String(32))
+    project_id: Mapped[str] = mapped_column(String(32), default="")
+    api_key_id: Mapped[str] = mapped_column(String(64), default="")
+    model_id: Mapped[str] = mapped_column(String(200), default="")
+    provider_id: Mapped[str] = mapped_column(String(64), default="")
+    requests: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    estimated_usage_requests: Mapped[int] = mapped_column(Integer, default=0)
+    baseline_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    savings_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    savings_requests: Mapped[int] = mapped_column(Integer, default=0)
+    cached_requests: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

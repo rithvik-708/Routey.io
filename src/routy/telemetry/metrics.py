@@ -27,6 +27,18 @@ class Metrics:
         self.retries = Counter("routy_retry_total", "Retries on the same model", ["model", "reason"], registry=r)
         self.telemetry_dropped = Counter("routy_telemetry_dropped_total", "Telemetry records dropped", registry=r)
         self.telemetry_failures = Counter("routy_telemetry_persist_failures_total", "Telemetry batch write failures", registry=r)
+        # finance (Phase 2B); organization ids are deliberately not labels (cardinality)
+        self.cost_usd = Counter("routy_cost_usd_total", "Ledger cost (actual; usage_source says if usage was estimated)",
+                                ["model", "usage_source"], registry=r)
+        self.savings_usd = Counter("routy_savings_usd_total",
+                                   "Realised savings vs project baseline (provider-reported usage only)", registry=r)
+        self.budget_rejections = Counter("routy_budget_rejections_total", "Requests rejected by a hard budget (402)",
+                                         ["scope"], registry=r)
+        self.budget_downgrades = Counter("routy_budget_downgrades_total", "Requests downgraded by a hard budget",
+                                         ["scope"], registry=r)
+        self.budget_soft_limits = Counter("routy_budget_soft_limit_total", "Budgets crossing 80% of their limit",
+                                          ["scope"], registry=r)
+        self.ledger_failures = Counter("routy_ledger_failures_total", "Ledger settlement failures", registry=r)
 
     def provider_error(self, provider: str, kind: str) -> None:
         self.provider_errors.labels(provider, kind).inc()

@@ -69,12 +69,25 @@ class OrgCreate(BaseModel):
     allow_platform_keys: bool = False
 
 
-class OrgPatch(BaseModel):
+class BudgetFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    monthly_budget_usd: float | None = Field(None, ge=0)     # null removes the budget
+    budget_action: Literal["reject", "downgrade"] | None = None
+
+
+class OrgPatch(BudgetFields):
     name: str | None = Field(None, min_length=1, max_length=200)
     status: Literal["active", "suspended"] | None = None
     allow_platform_keys: bool | None = None
+
+
+_NOT_NULL = {"name", "status", "allow_platform_keys"}
+
+
+def _changes(body: BaseModel) -> dict[str, Any]:
+    """PATCH semantics: only fields sent; null clears nullable fields (e.g. a budget)."""
+    return {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None or k not in _NOT_NULL}
 
 
 @platform.post("/orgs", status_code=201)
@@ -108,11 +121,12 @@ async def get_org(org_id: str, request: Request, _p: Principal = Depends(require
 @platform.patch("/orgs/{org_id}")
 async def patch_org(org_id: str, body: OrgPatch, request: Request, p: Principal = Depends(require_admin_key)):
     gw = get_gateway(request)
-    changes = body.model_dump(exclude_none=True)
-    org = await gw.tenancy.update_org(org_id, changes, actor=f"platform:{p.key_id}")
+    org = await gw.tenancy.update_org(org_id, _changes(body), actor=f"platform:{p.key_id}")
     if org is None:
         raise not_found("Organization")
     gw.auth.invalidate()  # suspension must take effect on cached keys
+    gw.finance.invalidate()
+    gw.tenant_providers.invalidate(org_id)
     return org_view(org)
 
 
@@ -123,9 +137,7 @@ async def reencrypt_credentials(request: Request, _p: Principal = Depends(requir
 
 
 # ======================================================================= org: projects
-class ProjectSettings(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class ProjectSettings(BudgetFields):
     default_policy: PolicyName | None = None
     escalation_model: str | None = None
     baseline_model: str | None = None
@@ -183,10 +195,11 @@ async def get_project(project_id: str, request: Request, a: OrgActor = Depends(r
 async def patch_project(project_id: str, body: ProjectPatch, request: Request,
                         a: OrgActor = Depends(require_org_admin)):
     _check_models(request, body)
-    changes = body.model_dump(exclude_unset=True)
-    row = await get_gateway(request).tenancy.update_project(a.scope, project_id, changes, actor=a.actor)
+    gw = get_gateway(request)
+    row = await gw.tenancy.update_project(a.scope, project_id, _changes(body), actor=a.actor)
     if row is None:
         raise not_found("Project")
+    gw.finance.invalidate()
     return project_view(row)
 
 
@@ -312,3 +325,131 @@ async def telemetry_requests(request: Request, a: OrgActor = Depends(require_org
     gw = get_gateway(request)
     await gw.collector.flush(timeout=2.0)
     return {"object": "list", "data": await gw.repo.recent(limit, a.read_scope)}
+
+
+# ================================================================== org: organization & money
+class OrgSelfPatch(BudgetFields):
+    name: str | None = Field(None, min_length=1, max_length=200)
+
+
+@org_admin.get("/organization")
+async def get_own_org(request: Request, a: OrgActor = Depends(require_org_admin)):
+    org = await get_gateway(request).tenancy.get_org(a.scope.org_id)
+    if org is None:
+        raise not_found("Organization")
+    return org_view(org)
+
+
+@org_admin.patch("/organization")
+async def patch_own_org(body: OrgSelfPatch, request: Request, a: OrgActor = Depends(require_org_admin)):
+    """An organization admin may set its own name and organization-wide budget."""
+    gw = get_gateway(request)
+    org = await gw.tenancy.update_org(a.scope.org_id, _changes(body), actor=a.actor)
+    if org is None:
+        raise not_found("Organization")
+    gw.finance.invalidate()
+    return org_view(org)
+
+
+def _period(period: str | None) -> str:
+    from ...db.finance import month_of
+
+    if period is None:
+        return month_of(datetime.now(UTC))
+    try:
+        datetime.strptime(period, "%Y-%m")
+    except ValueError:
+        raise InvalidRequestError("period must be YYYY-MM", param="period") from None
+    return period
+
+
+@org_admin.get("/budgets")
+async def budgets(request: Request, a: OrgActor = Depends(require_org_admin), period: str | None = None):
+    """Budget accounting per scope for a month: limit, spent (actual), reserved (in-flight holds)."""
+    gw = get_gateway(request)
+    await gw.finance.flush()
+    p = _period(period)
+    rows = await gw.finance_repo.periods(a.scope, p)
+    return {"object": "list", "period": p, "data": [
+        {"scope_type": r.scope_type, "scope_id": r.scope_id, "limit_usd": r.limit_usd,
+         "spent_usd": round(r.spent_usd, 8), "reserved_usd": round(r.reserved_usd, 8),
+         "remaining_usd": None if r.limit_usd is None else round(r.limit_usd - r.spent_usd - r.reserved_usd, 8),
+         "soft_limit_reached": r.soft_notified} for r in rows],
+        "note": "Periods appear once a budget is configured and used. spent_usd is actual ledger cost."}
+
+
+def _range(start: datetime | None, end: datetime | None, days: int) -> tuple[datetime, datetime]:
+    from datetime import timedelta
+
+    end = end or datetime.now(UTC)
+    start = start or end - timedelta(days=days)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    if start >= end:
+        raise InvalidRequestError("start must be before end", param="start")
+    return start, end
+
+
+@org_admin.get("/usage")
+async def usage(request: Request, a: OrgActor = Depends(require_org_admin), start: datetime | None = None,
+                end: datetime | None = None, project_id: str | None = None,
+                group_by: Literal["day", "model", "project", "key", "provider"] = "day"):
+    """Usage and cost from the append-only ledger (live). ``cost_usd`` is actual cost; rows whose usage
+    the provider did not report are counted in ``estimated_usage_requests``. Savings are vs the
+    project's ``baseline_model`` and only from provider-reported usage."""
+    from ...db.tenancy import TenantScope
+
+    gw = get_gateway(request)
+    await gw.finance.flush()
+    s, e = _range(start, end, 30)
+    scope = a.read_scope
+    if project_id is not None:
+        scope = TenantScope(a.scope.org_id, project_id)
+    rows = await gw.finance_repo.usage(scope, s, e, group_by)
+    total = {k: round(sum(r[k] or 0 for r in rows), 8) for k in ("requests", "input_tokens", "output_tokens",
+                                                                 "cost_usd", "estimated_usage_requests",
+                                                                 "cached_requests")}
+    sv = [r for r in rows if r["savings_usd"] is not None]
+    total["savings_usd"] = round(sum(r["savings_usd"] for r in sv), 8) if sv else None
+    total["baseline_cost_usd"] = round(sum(r["baseline_cost_usd"] for r in sv), 8) if sv else None
+    return {"object": "list", "start": s.isoformat(), "end": e.isoformat(), "group_by": group_by,
+            "total": total, "data": rows}
+
+
+@org_admin.get("/usage/daily")
+async def usage_daily(request: Request, a: OrgActor = Depends(require_org_admin), start: datetime | None = None,
+                      end: datetime | None = None):
+    """Pre-aggregated daily rollup (refreshed by the aggregation job; may lag the live ledger)."""
+    s, e = _range(start, end, 30)
+    rows = await get_gateway(request).finance_repo.daily(a.read_scope, s.date(), e.date())
+    return {"object": "list", "data": [
+        {"day": r.day.isoformat(), "organization_id": r.organization_id, "project_id": r.project_id or None,
+         "api_key_id": r.api_key_id or None, "model": r.model_id or None, "provider": r.provider_id or None,
+         "requests": r.requests, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
+         "cost_usd": round(r.cost_usd, 8), "estimated_usage_requests": r.estimated_usage_requests,
+         "baseline_cost_usd": round(r.baseline_cost_usd, 8) if r.savings_requests else None,
+         "savings_usd": round(r.savings_usd, 8) if r.savings_requests else None,
+         "cached_requests": r.cached_requests} for r in rows]}
+
+
+class AggregateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    days: int = Field(2, ge=1, le=400)
+
+
+@platform.post("/usage/aggregate")
+async def aggregate_usage(body: AggregateRequest, request: Request, _p: Principal = Depends(require_admin_key)):
+    """Rebuild the daily rollup for the last ``days`` UTC days (idempotent)."""
+    from datetime import timedelta
+
+    gw = get_gateway(request)
+    await gw.finance.flush()
+    today = datetime.now(UTC).date()
+    out = {}
+    for i in range(body.days):
+        d = today - timedelta(days=i)
+        out[d.isoformat()] = await gw.finance_repo.aggregate_day(d)
+    return {"aggregated": out}

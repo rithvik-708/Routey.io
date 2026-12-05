@@ -93,6 +93,10 @@ class Settings(BaseSettings):
     retry_budget_ratio: float = Field(0.2, ge=0, le=1, validation_alias="ROUTY_RETRY_BUDGET_RATIO")
     retry_budget_min: int = Field(10, ge=0, validation_alias="ROUTY_RETRY_BUDGET_MIN")
 
+    # --- budgets (Phase 2B) ----------------------------------------------------------------
+    budget_default_output_cap: int = Field(4096, ge=1, validation_alias="ROUTY_BUDGET_DEFAULT_OUTPUT_CAP")
+    budget_reservation_ttl: float = Field(900.0, ge=30, validation_alias="ROUTY_BUDGET_RESERVATION_TTL")
+
     # --- telemetry -------------------------------------------------------------------------
     enable_telemetry: bool = Field(True, validation_alias="ROUTY_ENABLE_TELEMETRY")
     log_prompts: bool = Field(False, validation_alias="ROUTY_LOG_PROMPTS")

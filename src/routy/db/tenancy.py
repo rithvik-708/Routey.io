@@ -64,12 +64,13 @@ class Conflict(ValueError):
 # ------------------------------------------------------------------------------------- views
 def org_view(r: OrganizationRow) -> dict[str, Any]:
     return {"id": r.id, "object": "organization", "slug": r.slug, "name": r.name, "status": r.status,
-            "allow_platform_keys": r.allow_platform_keys, "created_at": _iso(r.created_at),
+            "allow_platform_keys": r.allow_platform_keys, "monthly_budget_usd": r.monthly_budget_usd,
+            "budget_action": r.budget_action, "created_at": _iso(r.created_at),
             "updated_at": _iso(r.updated_at)}
 
 
 PROJECT_FIELDS = ("name", "status", "default_policy", "escalation_model", "baseline_model", "log_bodies",
-                  "shadow_mode", "cache_enabled", "cache_ttl_s")
+                  "shadow_mode", "cache_enabled", "cache_ttl_s", "monthly_budget_usd", "budget_action")
 
 
 def project_view(r: ProjectRow) -> dict[str, Any]:

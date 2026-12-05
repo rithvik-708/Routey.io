@@ -38,6 +38,8 @@ class Principal:
     environment: str = "live"
     rpm: int | None = None
     tpm: int | None = None
+    monthly_budget_usd: float | None = None
+    budget_action: str | None = None
 
     @property
     def is_platform_admin(self) -> bool:
@@ -112,7 +114,8 @@ class Authenticator:
         self._touch(row.id, now)
         return Principal(kind="api_key", key_id=row.id, org_id=row.organization_id, project_id=row.project_id,
                          scopes=frozenset(row.scopes or ()), environment=row.environment, rpm=row.rpm,
-                         tpm=row.tpm), expires
+                         tpm=row.tpm, monthly_budget_usd=row.monthly_budget_usd,
+                         budget_action=row.budget_action), expires
 
     def _touch(self, kid: str, at: datetime) -> None:
         async def run() -> None:

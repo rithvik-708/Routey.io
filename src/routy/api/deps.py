@@ -64,7 +64,8 @@ async def require_inference_key(request: Request) -> RequestContext:
         raise forbidden("This API key does not have the 'inference' scope.")
     _rate_limit(gw, p)
     return RequestContext(request_id=_request_id(request), api_key_id=p.key_id, org_id=p.org_id,
-                          project_id=p.project_id, environment=p.environment)
+                          project_id=p.project_id, environment=p.environment,
+                          key_budget_usd=p.monthly_budget_usd, key_budget_action=p.budget_action)
 
 
 async def require_admin_key(request: Request) -> Principal:

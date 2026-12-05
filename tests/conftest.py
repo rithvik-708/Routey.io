@@ -152,8 +152,18 @@ def provider_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     return PROVIDER_ENV
 
 
+@pytest.fixture(scope="session")
+def _migrated_sqlite_template(tmp_path_factory):
+    """Run the migrations once per session; each test gets a copy of the resulting file."""
+    from routy.db.engine import upgrade_head
+
+    path = tmp_path_factory.mktemp("template") / "template.db"
+    upgrade_head(f"sqlite:///{path.as_posix()}")
+    return path
+
+
 @pytest.fixture
-def database_url(tmp_path):
+def database_url(tmp_path, _migrated_sqlite_template):
     """SQLite file per test by default. With ROUTY_TEST_PG_URL (an admin URL such as
     postgresql://routy:routy@localhost:55432/routy) every test gets its own fresh Postgres database."""
     import os
@@ -161,7 +171,11 @@ def database_url(tmp_path):
 
     admin_url = os.environ.get("ROUTY_TEST_PG_URL")
     if not admin_url:
-        yield f"sqlite:///{(tmp_path / 'routy.db').as_posix()}"
+        import shutil
+
+        target = tmp_path / "routy.db"
+        shutil.copyfile(_migrated_sqlite_template, target)
+        yield f"sqlite:///{target.as_posix()}"
         return
     import psycopg
 
