@@ -1,0 +1,54 @@
+# Default: gateway with SQLite on a named volume.
+#   docker compose up --build
+# With Postgres instead of SQLite:
+#   DATABASE_URL=postgresql+psycopg://routy:routy@postgres:5432/routy docker compose --profile postgres up --build
+# With the dashboard (http://localhost:3000):
+#   docker compose --profile dashboard up --build
+services:
+  routy:
+    build: .
+    image: routy:local
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ROUTY_ENV: ${ROUTY_ENV:-production}
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/routy.db}
+    ports:
+      - "${ROUTY_PORT:-8000}:8000"
+    volumes:
+      - routy-data:/app/data
+      - ./configs:/app/configs:ro
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: routy
+      POSTGRES_PASSWORD: routy
+      POSTGRES_DB: routy
+    volumes:
+      - routy-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U routy"]
+      interval: 5s
+      retries: 10
+
+  dashboard:
+    profiles: ["dashboard"]
+    build: ./dashboard
+    environment:
+      ROUTY_URL: http://routy:8000
+      ROUTY_ADMIN_API_KEY: ${ROUTY_ADMIN_API_KEY}
+    ports:
+      - "3000:3000"
+    depends_on: [routy]
+
+volumes:
+  routy-data:
+  routy-pg:
