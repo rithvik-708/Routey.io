@@ -297,3 +297,33 @@ async def test_shadow_mode_off_by_default(make_app, nim):
         assert not h.gateway._tasks
         rep = (await h.client.get("/admin/shadow/report", headers=ADMIN)).json()
         assert rep["requests"] == 0
+
+
+async def test_budget_downgrade_stays_within_policy(make_app, nim):
+    async with make_app(learned_config()) as h:
+        _, admin = await new_org(h, "Acme")
+        pid, _, _ = await new_project_key(h, admin)
+        two = ["gemini/gemini-3.1-flash-lite", "gemini/gemini-3.5-flash-lite"]   # the two priciest test models
+        await h.client.post("/admin/policies", headers=bearer(admin),
+                            json={"project_id": pid, "alias": "pricey", "mode": "acc", "candidates": two})
+        # upper bounds with the 4096-token output cap: 3.1 ~ $0.0066, 3.5 ~ $0.0082, cheapest overall ~ $0.0016
+        for budget, expect in [(0.0075, 200), (0.003, 402)]:
+            r = await h.client.post("/admin/keys", headers=bearer(admin),
+                                    json={"name": f"b{budget}", "project_id": pid, "monthly_budget_usd": budget,
+                                          "budget_action": "downgrade"})
+            key = r.json()["key"]
+            r = await h.client.post("/v1/chat/completions", headers=bearer(key), json=chat("pricey"))
+            assert r.status_code == expect, (budget, r.text)
+            if expect == 200:
+                assert r.headers["x-routy-model"] in two
+
+
+async def test_policy_patch_rejects_null_required_fields(make_app, nim):
+    async with make_app(learned_config()) as h:
+        _, admin = await new_org(h, "Acme")
+        pid, _, _ = await new_project_key(h, admin)
+        pol = (await h.client.post("/admin/policies", headers=bearer(admin),
+                                   json={"project_id": pid, "alias": "p"})).json()
+        for f in ("mode", "fallback", "alias"):
+            r = await h.client.patch(f"/admin/policies/{pol['id']}", headers=bearer(admin), json={f: None})
+            assert r.status_code == 400, (f, r.text)

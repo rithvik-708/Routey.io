@@ -74,8 +74,10 @@ A policy is validated when it is created or changed, and is never silently coerc
 * `candidates` must be models the active router has profiled. An unprofiled model is never routable.
 * `fallback: escalate` requires an `escalation_model`.
 
-Every create, update and delete writes an audit entry, and updates include the from/to diff. Changes
-take effect immediately, because the gateway's policy cache is invalidated.
+Every create, update and delete writes an audit entry, and updates include the from/to diff. On the
+node that served the change, it takes effect immediately, because that node's cache is invalidated.
+Other gateway replicas pick it up within `ROUTY_AUTH_CACHE_TTL` seconds (default 30), because the
+policy and project caches are per process.
 
 ## Route without executing
 

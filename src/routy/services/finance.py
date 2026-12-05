@@ -148,7 +148,7 @@ class FinanceService:
         except BudgetExceeded as e:
             exceeded = e.scope
         if exceeded.action == "downgrade":
-            cheaper = self._cheapest(body, rctx, ctx.started_at, below=amount)
+            cheaper = self._cheapest(body, rctx, ctx.started_at, below=amount, allowed=self._policy_set(decision))
             if cheaper is not None:
                 model, bound = cheaper
                 try:
@@ -184,10 +184,20 @@ class FinanceService:
                 keep.append(m)
         return replace(d, fallbacks=keep, skipped=skipped)
 
-    def _cheapest(self, body: AnyRequest, rctx: RoutingContext, when: datetime,
-                  below: float) -> tuple[ModelConfig, float] | None:
+    @staticmethod
+    def _policy_set(d: RoutingDecision) -> set[str] | None:
+        """Models a learned policy allows (scored and not excluded by a hard limit); None: no restriction."""
+        if not d.estimates:
+            return None
+        dropped = {s.model_id for s in d.skipped}
+        return {e.model_id for e in d.estimates if e.model_id not in dropped}
+
+    def _cheapest(self, body: AnyRequest, rctx: RoutingContext, when: datetime, below: float,
+                  allowed: set[str] | None = None) -> tuple[ModelConfig, float] | None:
         best: tuple[ModelConfig, float] | None = None
         for m in self.registry.available(rctx.provider_usable):
+            if allowed is not None and m.id not in allowed:
+                continue
             if capability_gap(m, rctx) is not None:
                 continue
             b = self.upper_bound(body, m, when)

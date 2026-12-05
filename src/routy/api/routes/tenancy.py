@@ -561,6 +561,9 @@ async def patch_policy(policy_id: str, body: PolicyPatch, request: Request, a: O
     if row is None:
         raise not_found("Policy")
     changes = _policy_cols(body)
+    for f in ("alias", "mode", "fallback"):
+        if f in changes and changes[f] is None:
+            raise InvalidRequestError(f"{f} cannot be null", param=f)
     current = {f: getattr(row, f) for f in POLICY_FIELDS}
     _validate_policy(request, {**current, **changes, "alias": changes.get("alias")})
     if dry_run:
