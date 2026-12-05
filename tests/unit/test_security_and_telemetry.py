@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from routy.config.settings import Settings
 from routy.core.exceptions import redact
@@ -238,8 +239,8 @@ async def test_telemetry_snapshot_of_price_version(make_app, upstream):
         await h.client.post("/v1/chat/completions", headers=AUTH, json=MSG)
         await h.flush()
         from routy.db.models import InferenceRequestRow
-        with h.gateway.repo.sessions() as s:
-            row = s.query(InferenceRequestRow).one()
+        async with h.gateway.repo.sessions() as s:
+            row = (await s.scalars(select(InferenceRequestRow))).one()
     assert (row.price_input_per_1m, row.price_output_per_1m, row.price_source) == (1.0, 2.0, "test")
     assert row.price_effective_from == date(2026, 1, 1)
 
@@ -250,20 +251,20 @@ async def test_prompts_not_stored_by_default_but_opt_in(make_app, settings, upst
     async with make_app() as h:
         await h.client.post("/v1/chat/completions", headers=AUTH, json=MSG)
         await h.flush()
-        with h.gateway.repo.sessions() as s:
-            assert s.query(RequestBodyRow).count() == 0
+        async with h.gateway.repo.sessions() as s:
+            assert (await s.scalars(select(RequestBodyRow))).all() == []
     async with make_app(settings_override=settings.model_copy(update={"log_prompts": True})) as h:
         await h.client.post("/v1/chat/completions", headers=AUTH, json=MSG)
         await h.flush()
-        with h.gateway.repo.sessions() as s:
-            body = s.query(RequestBodyRow).one()
+        async with h.gateway.repo.sessions() as s:
+            body = (await s.scalars(select(RequestBodyRow))).one()
     assert body.request["messages"][0]["content"] == "hi"
 
 
 async def test_telemetry_persistence_failure_does_not_break_requests(make_app, upstream):
     upstream.on("api.openai.com", lambda r: httpx.Response(200, json=openai_completion()))
     async with make_app() as h:
-        def broken(_records):
+        async def broken(_records):
             raise RuntimeError("db down")
         h.gateway.repo.insert_records = broken
         r = await h.client.post("/v1/chat/completions", headers=AUTH, json=MSG)
@@ -272,22 +273,23 @@ async def test_telemetry_persistence_failure_does_not_break_requests(make_app, u
         assert h.gateway.metrics.telemetry_failures._value.get() == 1
 
 
-def test_summary_window_excludes_old_rows(tmp_path):
-    from routy.db.engine import make_engine, upgrade_head
+async def test_summary_window_excludes_old_rows(tmp_path):
+    from routy.db.engine import make_async_engine, upgrade_head
     from routy.db.repository import Repository
     from routy.telemetry.usage import TelemetryRecord
 
     url = f"sqlite:///{(tmp_path / 'w.db').as_posix()}"
     upgrade_head(url)
-    repo = Repository(make_engine(url))
+    repo = Repository(make_async_engine(url))
     old = datetime.now(UTC) - timedelta(days=3)
-    repo.insert_records([
+    await repo.insert_records([
         TelemetryRecord(request_id="old", created_at=old, endpoint="chat.completions", requested_model="m",
                         status="success", streaming=False, latency_ms=10),
         TelemetryRecord(request_id="new", created_at=datetime.now(UTC), endpoint="chat.completions",
                         requested_model="m", status="success", streaming=False, latency_ms=20)])
-    assert repo.summary(24, 100)["requests"]["total"] == 1
-    assert repo.summary(24 * 7, 100)["requests"]["total"] == 2
+    assert (await repo.summary(24, 100))["requests"]["total"] == 1
+    assert (await repo.summary(24 * 7, 100))["requests"]["total"] == 2
+    await repo.engine.dispose()
 
 
 def test_env_example_loads(tmp_path, monkeypatch):

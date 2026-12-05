@@ -24,7 +24,7 @@ async def test_chat_completion_via_sdk(make_app, upstream):
         raw = await c.chat.completions.with_raw_response.create(model="openai/gpt-4.1-mini",
                                                                 messages=[{"role": "user", "content": "hi"}])
         await h.flush()
-        recs = h.recent(5)
+        recs = (await h.recent(5))
     assert resp.choices[0].message.content == "hello from sdk"
     assert resp.model == "openai/gpt-4.1-mini" and resp.id.startswith("chatcmpl-")
     assert resp.usage.prompt_tokens == 10 and resp.usage.total_tokens == 15
@@ -48,7 +48,7 @@ async def test_streaming_via_sdk(make_app, upstream):
             if chunk.usage:
                 usage = chunk.usage
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert text == "Hello!" and len(ids) == 1
     assert usage.completion_tokens == 3
     assert rec["streaming"] is True and rec["status"] == "success" and rec["time_to_first_token_ms"] is not None

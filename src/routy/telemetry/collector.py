@@ -2,7 +2,7 @@
 
 ``record()`` is non-blocking (``put_nowait``) so it is safe to call from request handlers and from
 streaming generators' ``finally`` blocks, including on client disconnect. A background task
-batches records into the database in a worker thread. Persistence failures are logged and counted,
+batches records into the database (async engine). Persistence failures are logged and counted,
 never surfaced to clients. Prometheus metrics are updated synchronously at record time.
 """
 
@@ -64,13 +64,13 @@ class TelemetryCollector:
 
     async def _write(self, batch: list[TelemetryRecord]) -> None:
         try:
-            await asyncio.to_thread(self.repo.insert_records, batch)
+            await self.repo.insert_records(batch)
             self.persisted += len(batch)
         except Exception:
             # Retry one by one so a single bad record does not lose the whole batch.
             for rec in batch:
                 try:
-                    await asyncio.to_thread(self.repo.insert_records, [rec])
+                    await self.repo.insert_records([rec])
                     self.persisted += 1
                 except Exception:
                     self.metrics.telemetry_failures.inc()

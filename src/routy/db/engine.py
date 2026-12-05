@@ -1,7 +1,8 @@
-"""Database engine and migrations. SQLite by default; any SQLAlchemy URL (e.g. Postgres) works.
+"""Database engines and migrations. SQLite by default; Postgres for production.
 
-The engine is synchronous; all database work runs in worker threads (``asyncio.to_thread``) so it
-never blocks the event loop, and telemetry writes happen off the request path.
+The application uses SQLAlchemy's asyncio engine (``aiosqlite`` / ``asyncpg``) so database work
+never blocks the event loop. Alembic and a few CLI/test helpers use a synchronous engine on the same
+database (``sqlite`` / ``psycopg``); ``async_url``/``sync_url`` translate between the two forms.
 """
 
 from __future__ import annotations
@@ -11,7 +12,8 @@ import os
 from pathlib import Path
 
 from sqlalchemy import Engine, create_engine, event, text
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +34,84 @@ ALEMBIC_INI = ROOT / "alembic.ini"
 MIGRATIONS_DIR = ROOT / "migrations"
 
 
+_ASYNC_DRIVERS = {"sqlite": "sqlite+aiosqlite", "postgresql": "postgresql+asyncpg"}
+_SYNC_DRIVERS = {"sqlite": "sqlite", "postgresql": "postgresql+psycopg"}
+
+
+def _split_scheme(url: str) -> tuple[str, str]:
+    scheme, sep, rest = url.partition("://")
+    if not sep:
+        raise ValueError("invalid database URL")
+    dialect = scheme.split("+", 1)[0]
+    if dialect == "postgres":
+        dialect = "postgresql"
+    return dialect, rest
+
+
+def async_url(url: str) -> str:
+    """``sqlite:///x.db`` -> ``sqlite+aiosqlite:///x.db``; ``postgresql[+psycopg]://`` -> ``+asyncpg``."""
+    dialect, rest = _split_scheme(url)
+    return f"{_ASYNC_DRIVERS.get(dialect, url.split('://', 1)[0])}://{rest}"
+
+
+def sync_url(url: str) -> str:
+    """Inverse of ``async_url`` (used by Alembic): ``+aiosqlite``/``+asyncpg`` -> sync drivers."""
+    dialect, rest = _split_scheme(url)
+    scheme = url.split("://", 1)[0]
+    if dialect == "postgresql" and scheme in ("postgresql", "postgres", "postgresql+asyncpg"):
+        return f"{_SYNC_DRIVERS['postgresql']}://{rest}"
+    if dialect == "sqlite":
+        return f"sqlite://{rest}"
+    return url
+
+
+def _sqlite_path(url: str) -> str:
+    return url.split("///", 1)[-1] if "///" in url else ""
+
+
+def _sqlite_pragmas(dbapi_conn, _rec) -> None:  # pragma: no cover - trivial
+    cur = dbapi_conn.cursor()
+    cur.execute("PRAGMA journal_mode=WAL")
+    cur.execute("PRAGMA foreign_keys=ON")
+    cur.execute("PRAGMA busy_timeout=30000")
+    cur.close()
+
+
+def make_async_engine(url: str) -> AsyncEngine:
+    url = async_url(url)
+    kwargs: dict = {"pool_pre_ping": True}
+    if url.startswith("sqlite"):
+        path = _sqlite_path(url)
+        kwargs["connect_args"] = {"timeout": 30}
+        if path in ("", ":memory:"):
+            kwargs["poolclass"] = StaticPool
+        else:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+    else:
+        kwargs.update(pool_size=10, max_overflow=20)
+    engine = create_async_engine(url, **kwargs)
+    if url.startswith("sqlite"):
+        event.listen(engine.sync_engine, "connect", _sqlite_pragmas)
+    return engine
+
+
+def make_async_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def aping(engine: AsyncEngine) -> bool:
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        log.exception("database ping failed")
+        return False
+
+
 def make_engine(url: str) -> Engine:
+    """Synchronous engine (Alembic, CLI and tests)."""
+    url = sync_url(url)
     kwargs: dict = {"pool_pre_ping": True}
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
@@ -41,17 +120,8 @@ def make_engine(url: str) -> Engine:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
-        @event.listens_for(engine, "connect")
-        def _sqlite_pragmas(dbapi_conn, _rec):  # pragma: no cover - trivial
-            cur = dbapi_conn.cursor()
-            cur.execute("PRAGMA journal_mode=WAL")
-            cur.execute("PRAGMA foreign_keys=ON")
-            cur.close()
+        event.listen(engine, "connect", _sqlite_pragmas)
     return engine
-
-
-def make_session_factory(engine: Engine) -> sessionmaker[Session]:
-    return sessionmaker(engine, expire_on_commit=False)
 
 
 def alembic_config(url: str):
@@ -59,7 +129,7 @@ def alembic_config(url: str):
 
     cfg = Config(str(ALEMBIC_INI))
     cfg.set_main_option("script_location", str(MIGRATIONS_DIR))
-    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    cfg.set_main_option("sqlalchemy.url", sync_url(url).replace("%", "%%"))
     return cfg
 
 

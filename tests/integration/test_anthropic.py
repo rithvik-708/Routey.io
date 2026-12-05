@@ -134,7 +134,7 @@ async def test_stream_text_and_tool_calls(make_app, upstream):
             "messages": [{"role": "user", "content": "Oslo?"}]})
         out = parse_sse(r.text)
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert json.loads(upstream.requests[-1].content)["stream"] is True
     deltas = [c["choices"][0]["delta"] for c in out if isinstance(c, dict) and c.get("choices")]
     assert deltas[0] == {"role": "assistant", "content": ""}

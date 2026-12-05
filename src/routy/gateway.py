@@ -28,7 +28,7 @@ from .core.security import (
     RateLimiter,
     check_endpoint_resolves_safely,
 )
-from .db.engine import make_engine, ping, upgrade_head
+from .db.engine import aping, make_async_engine, upgrade_head
 from .db.repository import Repository
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
 from .providers.registry import ProviderRegistry
@@ -78,7 +78,7 @@ class Gateway:
         self.http = http_client or httpx.AsyncClient(
             follow_redirects=False, limits=httpx.Limits(max_connections=512, max_keepalive_connections=128),
             timeout=httpx.Timeout(settings.default_timeout, connect=10.0))
-        self.engine = make_engine(settings.database_url)
+        self.engine = make_async_engine(settings.database_url)
         self.repo = Repository(self.engine)
         self.providers = ProviderRegistry(self.http, allow_private_endpoints=settings.allow_private_endpoints)
         self.registry = ModelRegistry(provider_available=self.providers.is_usable,
@@ -110,8 +110,8 @@ class Gateway:
     async def startup(self) -> None:
         if self.settings.auto_migrate:
             await asyncio.to_thread(upgrade_head, self.settings.database_url)
-        await asyncio.to_thread(self.repo.sync_config, self.config)
-        providers, models = await asyncio.to_thread(self.repo.load_state, self.config)
+        await self.repo.sync_config(self.config)
+        providers, models = await self.repo.load_state(self.config)
         for p in providers:
             self.providers.add(p, replace=True)
         # Register models in dependency order (fallback targets first).
@@ -142,10 +142,10 @@ class Gateway:
         await self.collector.stop()
         if self._own_client:
             await self.http.aclose()
-        self.engine.dispose()
+        await self.engine.dispose()
 
     async def readiness(self) -> dict[str, Any]:
-        db_ok = await asyncio.to_thread(ping, self.engine)
+        db_ok = await aping(self.engine)
         available = len(self.registry.available())
         checks = {"started": self.ready, "database": db_ok, "available_models": available > 0}
         return {"ready": all(checks.values()), "checks": checks, "available_models": available}
@@ -362,7 +362,7 @@ class Gateway:
                                                      resolver=self._dns_resolver)
             except EndpointNotAllowed as e:
                 raise InvalidRequestError(f"base_url not allowed: {e}", param="base_url") from None
-        await asyncio.to_thread(self.repo.save_provider, cfg)
+        await self.repo.save_provider(cfg)
         self.providers.add(cfg)
         return self.providers.describe(self.providers.get(cfg.id))
 
@@ -379,20 +379,20 @@ class Gateway:
         missing = [f for f in model.fallbacks if f not in self.registry]
         if missing:
             raise InvalidRequestError(f"unknown fallback models: {', '.join(missing)}", param="fallbacks")
-        await asyncio.to_thread(self.repo.save_model, model)
+        await self.repo.save_model(model)
         return self.registry.register(model)
 
     async def set_model_enabled(self, model_id: str, enabled: bool) -> ModelConfig:
         if model_id not in self.registry:
             raise GatewayError(404, f"model {model_id!r} not found", code="model_not_found")
-        await asyncio.to_thread(self.repo.set_model_enabled, model_id, enabled)
+        await self.repo.set_model_enabled(model_id, enabled)
         return self.registry.set_enabled(model_id, enabled)
 
     async def add_price(self, model_id: str, price: PriceVersion) -> ModelConfig:
         if model_id not in self.registry:
             raise GatewayError(404, f"model {model_id!r} not found", code="model_not_found")
         try:
-            await asyncio.to_thread(self.repo.add_price, model_id, price)
+            await self.repo.add_price(model_id, price)
         except ValueError as e:
             raise GatewayError(409, str(e), code="conflict") from None
         return self.registry.add_price(model_id, price)

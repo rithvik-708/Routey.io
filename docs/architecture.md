@@ -26,7 +26,7 @@ Gateway.infer(body, ctx)
                max_total_attempts allow; else next candidate
                fallback-ineligible error → raise immediately
   4. normalize: id = chatcmpl-<request id>, model = Routy model id, usage only if provider reported it
-  5. TelemetryRecord → TelemetryCollector.record (non-blocking put) → batched DB writes in a worker thread
+  5. TelemetryRecord → TelemetryCollector.record (non-blocking put) → batched DB writes (async engine)
 ```
 
 Streaming: `execute_stream` waits for the **first upstream event** inside the retry/fallback loop.
@@ -105,7 +105,8 @@ the encoder/predictor/policy split used by Orco-ai.
 3. **Reject over drop.** A parameter a provider cannot honour is a 400 by default. Silently
    ignoring `seed`, `tools` or `response_format` would produce wrong results that look fine.
 4. **YAML seeds, DB stores.** The file stays reviewable in git, and admin changes persist.
-5. **Sync SQLAlchemy in worker threads** (`asyncio.to_thread`). It is simpler than async drivers
-   and works for both SQLite and Postgres. Telemetry is off the request path anyway.
+5. **Async SQLAlchemy** (`aiosqlite` / `asyncpg`; Phase 1 used sync SQLAlchemy in worker threads).
+   Phase 2 puts auth lookups and budget reservations on the request path, so the engine is async.
+   Alembic still runs on a sync engine (`sqlite` / `psycopg`); `db/engine.py` translates URLs.
 6. **No circuit breaker in Phase 1.** The retry budget plus the total-attempt cap prevent retry
    storms. A per-provider breaker is a Phase 2 candidate.

@@ -50,7 +50,7 @@ async def test_usage_absent_is_not_invented(make_app, upstream):
         assert r.status_code == 200
         assert "usage" not in r.json()
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert rec["usage_source"] == "unavailable"
     assert rec["input_tokens"] is None and rec["estimated_cost"] is None
 
@@ -78,7 +78,7 @@ async def test_stream_passthrough_with_and_without_usage(make_app, upstream):
         ev2 = parse_sse(r2.text)
         assert ev2[-2]["choices"] == [] and ev2[-2]["usage"]["total_tokens"] == 9
         await h.flush()
-        recs = h.recent(2)
+        recs = (await h.recent(2))
     assert all(rec["streaming"] and rec["status"] == "success" for rec in recs)
     assert recs[0]["output_tokens"] == 2 and recs[0]["time_to_first_token_ms"] is not None
 
@@ -124,4 +124,4 @@ async def test_mid_stream_error_is_reported_in_stream(make_app, upstream):
         assert "error" in events[-2] and events[-1] == "[DONE]"
         assert "exploded" not in json.dumps(events[-2]), "internal provider detail must not leak"
         await h.flush()
-        assert h.recent(1)[0]["status"] == "stream_error"
+        assert (await h.recent(1))[0]["status"] == "stream_error"

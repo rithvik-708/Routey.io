@@ -182,8 +182,8 @@ class AppHarness:
     async def flush(self) -> None:
         await self.gateway.collector.flush()
 
-    def recent(self, n: int = 50) -> list[dict[str, Any]]:
-        return self.gateway.repo.recent(n)
+    async def recent(self, n: int = 50) -> list[dict[str, Any]]:
+        return await self.gateway.repo.recent(n)
 
 
 @pytest.fixture

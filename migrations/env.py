@@ -8,6 +8,7 @@ import os
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from routy.db.engine import sync_url
 from routy.db.models import Base
 
 config = context.config
@@ -16,8 +17,8 @@ target_metadata = Base.metadata
 
 def _url() -> str:
     x = context.get_x_argument(as_dictionary=True)
-    return (x.get("url") or config.get_main_option("sqlalchemy.url") or os.environ.get("DATABASE_URL")
-            or "sqlite:///./data/routy.db")
+    return sync_url(x.get("url") or config.get_main_option("sqlalchemy.url") or os.environ.get("DATABASE_URL")
+                    or "sqlite:///./data/routy.db")
 
 
 def run_migrations_offline() -> None:

@@ -85,7 +85,7 @@ async def test_price_version_enables_cost(make_app, upstream):
             "price history is append-only"
         await h.client.post("/v1/chat/completions", headers=AUTH, json=req)
         await h.flush()
-        unpriced, priced = reversed(h.recent(2))
+        unpriced, priced = reversed(await h.recent(2))
     assert unpriced["estimated_cost"] is None, "no price -> no invented cost"
     assert priced["estimated_cost"] == pytest.approx((2000 * 0.5 + 1000 * 1.5) / 1e6)
 

@@ -22,7 +22,7 @@ async def test_transient_failure_falls_back_with_trace(make_app, upstream):
     async with make_app() as h:
         r = await h.client.post("/v1/chat/completions", headers=AUTH, json=REQ)
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert r.status_code == 200
     assert r.json()["model"] == "openai/gpt-4.1-mini"
     assert r.headers["x-routy-fallback"] == "1" and r.headers["x-routy-retries"] == "2"
@@ -77,7 +77,7 @@ async def test_timeout_retried_then_504(make_app, upstream):
     async with make_app(cfg) as h:
         r = await h.client.post("/v1/chat/completions", headers=AUTH, json=REQ)
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert r.status_code == 504 and r.json()["error"]["code"] == "upstream_timeout"
     assert upstream.count(NIM) == 3
     assert rec["status"] == "error" and rec["error_type"] == "timeout" and rec["retry_count"] == 2
@@ -128,7 +128,7 @@ async def test_alias_with_fallbacks(make_app, upstream):
         r = await h.client.post("/v1/chat/completions", headers=AUTH,
                                 json={"model": "fast", "messages": [{"role": "user", "content": "hi"}]})
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert r.status_code == 200 and r.json()["model"] == "openai/gpt-4.1-mini"
     assert rec["requested_model"] == "fast" and rec["routed_model"] == "groq/gpt-oss-20b"
     assert "alias 'fast'" in rec["routing"]["reason"]
@@ -162,7 +162,7 @@ async def test_fallback_skips_models_that_cannot_honour_params(make_app, upstrea
     async with make_app(cfg) as h:
         r = await h.client.post("/v1/chat/completions", headers=AUTH, json={**REQ, "seed": 3})
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert r.status_code == 200 and r.json()["model"] == "openai/gpt-4.1-mini"
     skipped = [a for a in rec["routing"]["attempts"] if a["status"] == "skipped"]
     assert skipped[0]["model_id"] == "anthropic/sonnet" and "seed" in skipped[0]["detail"]
@@ -193,7 +193,7 @@ async def test_retired_model_410_falls_back(make_app, upstream):
     async with make_app() as h:
         r = await h.client.post("/v1/chat/completions", headers=AUTH, json=REQ)
         await h.flush()
-        rec = h.recent(1)[0]
+        rec = (await h.recent(1))[0]
     assert r.status_code == 200 and r.json()["model"] == "openai/gpt-4.1-mini"
     assert upstream.count(NIM) == 1, "not retried"
     assert rec["routing"]["attempts"][0]["error_kind"] == "not_found"

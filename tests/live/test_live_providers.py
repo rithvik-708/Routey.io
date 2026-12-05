@@ -20,7 +20,16 @@ from routy.main import create_app
 
 pytestmark = pytest.mark.live
 
-load_dotenv()
+
+@pytest.fixture(autouse=True, scope="module")
+def _dotenv_keys():
+    """Load .env only while these tests run, then restore os.environ so the real .env never leaks
+    into the rest of the suite (it is collected even when deselected)."""
+    saved = dict(os.environ)
+    load_dotenv()
+    yield
+    os.environ.clear()
+    os.environ.update(saved)
 
 INFER, ADMIN = "live-test-inference-key-000", "live-test-admin-key-0000000"
 DEFAULT_MODELS = {
@@ -84,7 +93,7 @@ async def test_live_chat_and_stream(provider, live_client):
     assert chunks > 0
 
     await gw.collector.flush()
-    recs = gw.repo.recent(2)
+    recs = await gw.repo.recent(2)
     assert all(rec["status"] == "success" and rec["provider"] == provider for rec in recs)
     print(f"\n[{provider}] {model}: non-stream usage={data.get('usage')} stream_text={text!r} "
           f"latency_ms={[rec['latency_ms'] for rec in recs]} cost={[rec['estimated_cost'] for rec in recs]}")

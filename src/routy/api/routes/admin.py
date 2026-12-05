@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -114,11 +113,11 @@ async def add_price(model_id: str, body: PriceVersion, request: Request):
 async def telemetry_summary(request: Request, window_hours: float = Query(24.0, gt=0, le=24 * 90)):
     gw = get_gateway(request)
     await gw.collector.flush(timeout=2.0)
-    return await asyncio.to_thread(gw.repo.summary, window_hours, gw.settings.percentile_sample_limit)
+    return await gw.repo.summary(window_hours, gw.settings.percentile_sample_limit)
 
 
 @router.get("/telemetry/requests")
 async def telemetry_requests(request: Request, limit: int = Query(50, ge=1, le=500)):
     gw = get_gateway(request)
     await gw.collector.flush(timeout=2.0)
-    return {"object": "list", "data": await asyncio.to_thread(gw.repo.recent, limit)}
+    return {"object": "list", "data": await gw.repo.recent(limit)}
