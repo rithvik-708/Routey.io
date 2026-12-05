@@ -153,9 +153,32 @@ def provider_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
 
 
 @pytest.fixture
-def settings(tmp_path) -> Settings:
+def database_url(tmp_path):
+    """SQLite file per test by default. With ROUTY_TEST_PG_URL (an admin URL such as
+    postgresql://routy:routy@localhost:55432/routy) every test gets its own fresh Postgres database."""
+    import os
+    import uuid
+
+    admin_url = os.environ.get("ROUTY_TEST_PG_URL")
+    if not admin_url:
+        yield f"sqlite:///{(tmp_path / 'routy.db').as_posix()}"
+        return
+    import psycopg
+
+    name = f"routy_t_{uuid.uuid4().hex[:12]}"
+    conninfo = admin_url.replace("postgresql+psycopg://", "postgresql://")
+    with psycopg.connect(conninfo, autocommit=True) as c:
+        c.execute(f'CREATE DATABASE "{name}"')
+    base = conninfo.rsplit("/", 1)[0]
+    yield f"{base}/{name}"
+    with psycopg.connect(conninfo, autocommit=True) as c:
+        c.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+@pytest.fixture
+def settings(database_url) -> Settings:
     return Settings(ROUTY_ENV="test", ROUTY_API_KEY=INFER_KEY, ROUTY_ADMIN_API_KEY=ADMIN_KEY,
-                    DATABASE_URL=f"sqlite:///{(tmp_path / 'routy.db').as_posix()}", ROUTY_DEFAULT_TIMEOUT=5,
+                    DATABASE_URL=database_url, ROUTY_DEFAULT_TIMEOUT=5,
                     ROUTY_REQUEST_DEADLINE=20, ROUTY_RATE_LIMIT_RPM=10_000, _env_file=None)  # type: ignore[call-arg]
 
 
