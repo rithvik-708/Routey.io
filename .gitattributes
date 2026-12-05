@@ -1,0 +1,2 @@
+artifacts/** binary
+tests/fixtures/** -text
