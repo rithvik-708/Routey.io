@@ -424,3 +424,50 @@ class ShadowResultRow(Base):
     predicted_latency_actual_ms: Mapped[float | None] = mapped_column(Float)
     predicted_latency_shadow_ms: Mapped[float | None] = mapped_column(Float)
     actual_model_scored: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class JobRow(Base):
+    """Background job (price sync, latency recalibration, cold-start, ...). ``organization_id`` NULL:
+    a platform job."""
+
+    __tablename__ = "jobs"
+    __table_args__ = (Index("ix_jobs_org_created", "organization_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    organization_id: Mapped[str | None] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), default="queued")   # queued|running|succeeded|failed
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    result: Mapped[dict | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(2000))
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LatencyCalibrationRow(Base):
+    """A versioned latency fit T = max(floor, k*x + b) (x = log1p(L) or L) for one model, refit from
+    production telemetry. ``organization_id`` NULL: platform-wide. At most one active per (org, model)."""
+
+    __tablename__ = "latency_calibrations"
+    __table_args__ = (UniqueConstraint("organization_id", "model_id", "version", name="uq_latcal_version"),
+                      Index("ix_latcal_org_model", "organization_id", "model_id"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organization_id: Mapped[str | None] = mapped_column(String(32))
+    model_id: Mapped[str] = mapped_column(String(200))
+    router_version: Mapped[str] = mapped_column(String(32))
+    version: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(8))                        # log | linear
+    k: Mapped[float] = mapped_column(Float)
+    b: Mapped[float] = mapped_column(Float)
+    floor: Mapped[float] = mapped_column(Float)
+    n_obs: Mapped[int] = mapped_column(Integer)
+    mae_s_before: Mapped[float | None] = mapped_column(Float)          # artifact/previous fit on holdout
+    mae_s_after: Mapped[float | None] = mapped_column(Float)           # this fit on holdout
+    active: Mapped[bool] = mapped_column(Boolean, default=False)
+    note: Mapped[str | None] = mapped_column(String(500))
+    created_by: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

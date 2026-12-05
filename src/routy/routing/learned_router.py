@@ -15,7 +15,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,7 +26,7 @@ from ..core.request_validator import ChatCompletionRequest, CompletionRequest
 from ..registry.models import ModelRegistry
 from ..registry.schemas import ModelConfig
 from .base import BaseRouter, CandidateEstimate, RoutingContext, RoutingDecision, SkippedCandidate
-from .learned.artifact import RouterArtifact
+from .learned.artifact import LatencyFit, RouterArtifact
 from .learned.policies import MODES, RoutingParams, select
 from .learned.predictor import FusedPredictor, OnnxEncoder, Predictions
 from .static_router import StaticRouter, capability_gap
@@ -54,6 +54,7 @@ class Policy:
 
 
 PolicyLookup = Callable[[RoutingContext], Awaitable[Policy | None]]
+LatencyLookup = Callable[[str | None, str], Awaitable[dict[str, LatencyFit]]]   # (org_id, router_version)
 
 
 def _text_parts(content: Any) -> str:
@@ -88,7 +89,6 @@ class LearnedEngine:
     artifact: RouterArtifact
     encoder: OnnxEncoder
     predictor: FusedPredictor
-    latency_override: dict[str, tuple[float, float, float]] = field(default_factory=dict)  # model -> (k, b, floor)
 
     @classmethod
     def load(cls, path: str, threads: int = 2) -> LearnedEngine:
@@ -99,15 +99,19 @@ class LearnedEngine:
     def version(self) -> str:
         return self.artifact.version
 
-    def predict(self, text: str, full_text: str, prices: dict[str, tuple[float, float]]) -> Predictions:
+    def predict(self, text: str, full_text: str, prices: dict[str, tuple[float, float]] | None,
+                latency_fits: dict[str, LatencyFit] | None = None) -> Predictions:
+        """``latency_fits``: recalibrated per-model fits (from production telemetry) that replace the
+        artifact's for this call; the artifact itself is never modified."""
         emb = self.encoder.encode(text)
         ref = float(self.encoder.count_tokens(text))
         total = float(self.encoder.count_tokens(full_text)) if full_text != text else ref
         out = self.predictor.predict(emb, ref, total, prices)
-        for i, m in enumerate(out.models):  # calibrated latency coefficients (2C recalibration job)
-            if m in self.latency_override:
-                k, b, floor = self.latency_override[m]
-                out.latency_s[i] = max(k * out.length[i] + b, floor)
+        if latency_fits:
+            for i, m in enumerate(out.models):
+                fit = latency_fits.get(m)
+                if fit is not None:
+                    out.latency_s[i] = float(fit.predict(np.array([out.length[i]]))[0])
         return out
 
 
@@ -115,7 +119,9 @@ class LearnedRouter(BaseRouter):
     name = "learned"
 
     def __init__(self, registry: ModelRegistry, static: StaticRouter, engine: LearnedEngine | None,
-                 policy_lookup: PolicyLookup | None = None, metrics: Any = None):
+                 policy_lookup: PolicyLookup | None = None, metrics: Any = None,
+                 latency_lookup: LatencyLookup | None = None):
+        self.latency_lookup = latency_lookup
         self.registry = registry
         self.static = static
         self.engine = engine
@@ -189,7 +195,8 @@ class LearnedRouter(BaseRouter):
                 prices[m] = self.engine.artifact.training_prices[m]
                 price_source[m] = "router_training_snapshot"
         text, full = query_texts(ctx.request)
-        out = await asyncio.to_thread(self.engine.predict, text, full, prices)
+        fits = await self.latency_lookup(ctx.org_id, self.engine.version) if self.latency_lookup else None
+        out = await asyncio.to_thread(self.engine.predict, text, full, prices, fits)
         col = {m: i for i, m in enumerate(out.models)}
         idx = [int(col[m.id]) for m in cands]
         ids = [m.id for m in cands]

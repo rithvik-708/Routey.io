@@ -35,6 +35,7 @@ from .core.security import (
 from .db.engine import aping, make_async_engine, upgrade_head
 from .db.finance import FinanceRepository
 from .db.intel import IntelRepository
+from .db.jobs import JobRepository
 from .db.repository import Repository
 from .db.tenancy import TenancyRepository, TenantScope, credential_view
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
@@ -45,6 +46,7 @@ from .resilience.fallback import EndpointChecker, ExecutionTrace, Executor, Stre
 from .resilience.retry import RetryBudget, RetryPolicy
 from .resilience.timeout import Deadline
 from .routing.base import BaseRouter, RoutingContext, RoutingDecision
+from .routing.learned.artifact import LatencyFit
 from .routing.learned_router import (
     AUTO_MODEL,
     PROJECT_DEFAULTS,
@@ -55,7 +57,10 @@ from .routing.learned_router import (
 )
 from .routing.static_router import StaticRouter
 from .services.byok import BASE_URL_OVERRIDABLE, TenantProviderResolver, tenant_provider_config
+from .services.calibration import recalibrate
 from .services.finance import FinanceHandle, FinanceService
+from .services.jobs import JobContext, JobRunner
+from .services.price_sync import sync_prices
 from .telemetry.collector import TelemetryCollector
 from .telemetry.cost import estimate_cost
 from .telemetry.metrics import Metrics
@@ -137,7 +142,9 @@ class Gateway:
         self.learned: LearnedRouter | None = None
         if router is None:
             self.learned = LearnedRouter(self.registry, self.static_router, load_learned_engine(settings),
-                                         self._policy_lookup, metrics=self.metrics)
+                                         self._policy_lookup, metrics=self.metrics,
+                                         latency_lookup=self._latency_lookup)
+        self._latency_cache: dict[tuple[str | None, str], tuple[float, dict[str, LatencyFit]]] = {}
         self.router: BaseRouter = router or self.learned  # type: ignore[assignment]
         self._policy_cache: dict[tuple[str, str, str], tuple[float, Policy | None]] = {}
         self._dns_resolver = dns_resolver
@@ -159,6 +166,10 @@ class Gateway:
                                       reservation_ttl_s=settings.budget_reservation_ttl, cache_ttl=settings.auth_cache_ttl)
         self._sweeper: asyncio.Task[None] | None = None
         self.intel = IntelRepository(self.engine)
+        self.jobs_repo = JobRepository(self.engine)
+        self.jobs = JobRunner(self.jobs_repo)
+        self.jobs.register("price_sync", self._job_price_sync)
+        self.jobs.register("latency_recalibrate", self._job_recalibrate)
         self._tasks: set[asyncio.Task[Any]] = set()
         self._project_cache: dict[tuple[str, str], tuple[float, ProjectSettings]] = {}
         self.collector = TelemetryCollector(self.repo, self.metrics, enabled=settings.enable_telemetry,
@@ -193,6 +204,7 @@ class Gateway:
                     progressed = True
             if not progressed:
                 raise RuntimeError(f"fallback cycle among models: {sorted(pending)}")
+        await self.jobs.startup()
         self.collector.start()
         self._sweeper = asyncio.create_task(self._sweep_loop(), name="routy-budget-sweeper")
         self.ready = True
@@ -216,6 +228,7 @@ class Gateway:
             self._sweeper.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._sweeper
+        await self.jobs.shutdown()
         if self._tasks:
             await asyncio.wait(list(self._tasks), timeout=5)
         await self.finance.flush()
@@ -467,6 +480,37 @@ class Gateway:
                 log.warning("shadow prediction failed", exc_info=True)
 
         return lambda: self._spawn(run())
+
+    async def _latency_lookup(self, org_id: str | None, router_version: str) -> dict[str, LatencyFit]:
+        key = (org_id, router_version)
+        now = time.monotonic()
+        hit = self._latency_cache.get(key)
+        if hit is not None and hit[0] > now:
+            return hit[1]
+        rows = await self.jobs_repo.active_fits(org_id, router_version)
+        fits = {m: LatencyFit(r.kind, r.k, r.b, r.floor, r.n_obs) for m, r in rows.items()}
+        if len(self._latency_cache) > 10_000:
+            self._latency_cache.clear()
+        self._latency_cache[key] = (now + self.settings.auth_cache_ttl, fits)
+        return fits
+
+    def invalidate_latency(self) -> None:
+        self._latency_cache.clear()
+
+    async def _job_price_sync(self, ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+        def ptype(pid: str) -> Any:
+            p = self.providers.find(pid)
+            return p.config.type if p is not None else None
+
+        return await sync_prices(ctx, params, http=self.http, registry=self.registry, repo=self.repo,
+                                 provider_type=ptype)
+
+    async def _job_recalibrate(self, ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+        engine = self.learned.engine if self.learned is not None else None
+        try:
+            return await recalibrate(ctx, params, repo=self.repo, jobs=self.jobs_repo, engine=engine)
+        finally:
+            self.invalidate_latency()
 
     def invalidate_projects(self) -> None:
         self._project_cache.clear()

@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
-from .api.routes import admin, chat, health, intel, models, tenancy
+from .api.routes import admin, chat, health, intel, jobs, models, tenancy
 from .config.settings import Settings, get_settings
 from .core.exceptions import GatewayError, error_type_for
 from .core.logging import configure_logging
@@ -89,6 +89,8 @@ def create_app(settings: Settings | None = None, gateway: Gateway | None = None,
     app.include_router(tenancy.org_admin)
     app.include_router(intel.v1)
     app.include_router(intel.admin)
+    app.include_router(jobs.platform)
+    app.include_router(jobs.admin)
 
     if settings.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["GET", "POST", "PATCH"],

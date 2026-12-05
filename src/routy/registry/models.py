@@ -66,6 +66,15 @@ class ModelRegistry:
             self._models[model_id] = updated
             return updated
 
+    def put_price(self, model_id: str, price: PriceVersion) -> ModelConfig:
+        """Add a price version, replacing one with the same ``effective_from`` (price sync)."""
+        with self._lock:
+            m = self.get(model_id)
+            others = [p for p in m.pricing if p.effective_from != price.effective_from]
+            updated = m.model_copy(update={"pricing": [*others, price]})
+            self._models[model_id] = updated
+            return updated
+
     # -------------------------------------------------------------------- access
     def get(self, model_id: str) -> ModelConfig:
         try:

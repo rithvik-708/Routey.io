@@ -98,7 +98,7 @@ class Repository:
                                 output_per_1m=p.output_per_1m_tokens, currency=p.currency,
                                 effective_from=p.effective_from, source=p.source, notional=p.notional,
                                 origin=origin, created_at=_now()))
-        elif row.origin == origin == "config":
+        elif row.origin == origin and origin in ("config", "sync"):
             row.input_per_1m, row.output_per_1m = p.input_per_1m_tokens, p.output_per_1m_tokens
             row.source, row.notional = p.source, p.notional
         elif origin == "admin":
@@ -177,6 +177,38 @@ class Repository:
             if await s.get(ModelRow, model_id) is None:
                 raise KeyError(model_id)
             await self._upsert_price(s, model_id, p, origin="admin")
+
+    async def price_origin(self, model_id: str, when: datetime) -> str | None:
+        """Origin (config | admin | sync) of the price version in effect at ``when``."""
+        async with self.sessions() as s:
+            return await s.scalar(select(ModelPriceRow.origin).where(
+                ModelPriceRow.model_id == model_id, ModelPriceRow.effective_from <= when.date())
+                .order_by(ModelPriceRow.effective_from.desc()).limit(1))
+
+    async def add_synced_price(self, model_id: str, p: PriceVersion) -> bool:
+        """Store a synced price version. Never replaces an admin-set version (returns False)."""
+        async with self.sessions.begin() as s:
+            row = await s.scalar(select(ModelPriceRow).where(ModelPriceRow.model_id == model_id,
+                                                             ModelPriceRow.effective_from == p.effective_from))
+            if row is not None and row.origin == "admin":
+                return False
+            await self._upsert_price(s, model_id, p, origin="sync")
+            return True
+
+    async def latency_samples(self, org_id: str | None, models: list[str], since: datetime,
+                              limit: int = 20_000) -> list[tuple[str, int, float, datetime]]:
+        """(model, output_tokens, latency_ms, created_at) of clean requests: successful, provider-reported
+        usage, first attempt, no fallback. ``org_id`` None: all organizations."""
+        R = InferenceRequestRow
+        q = select(R.selected_model, R.output_tokens, R.latency_ms, R.created_at).where(
+            R.status == "success", R.usage_source == "provider", R.retry_count == 0, R.fallback_used.is_(False),
+            R.output_tokens.is_not(None), R.latency_ms.is_not(None), R.selected_model.in_(models),
+            R.created_at >= since)
+        if org_id is not None:
+            q = q.where(R.organization_id == org_id)
+        async with self.sessions() as s:
+            rows = (await s.execute(q.order_by(R.created_at.desc()).limit(limit))).all()
+        return [(str(r[0]), int(r[1] or 0), float(r[2] or 0.0), _aware(r[3])) for r in rows]
 
     # ================================================================ telemetry
     async def insert_records(self, records: Iterable[TelemetryRecord]) -> int:

@@ -153,3 +153,34 @@ Settings: `ROUTY_LEARNED_ROUTING` (default `true`), `ROUTY_ROUTER_ARTIFACT`, `RO
   * agreement rate and the most common (actual, shadow) pairs
   * *predicted* cost, p̂ and latency for both models, labelled as predictions and not realised savings
   * the *measured* cost and latency of the same requests, from provider-reported usage
+
+## Jobs, price sync and latency recalibration
+
+* **Jobs** run in-process as asyncio tasks and are tracked in the `jobs` table (status, progress,
+  result, error).
+  * See them with `GET /admin/jobs` and `GET /admin/jobs/{id}`. An org admin sees its own org's jobs;
+    the platform admin sees all.
+  * Jobs left running by a stopped process are marked `failed` at startup. They are idempotent, so they
+    can be re-submitted.
+  * Errors shown to users are sanitized; internal details go only to the log.
+  * A distributed worker (arq/Redis) is planned for 2D.
+* **Price sync** (`POST /platform/jobs/price-sync {dry_run?, stale_days?}`) reads the public OpenRouter
+  catalogue.
+  * It updates only models served through an `openrouter` provider, so the synced price is the price
+    actually paid.
+  * A change becomes a new price version (`origin=sync`) effective today, and history is kept.
+  * A model whose current price was set through the admin API is never overwritten; it is listed as
+    `skipped_admin_price`.
+  * The result also lists `missing_in_catalogue`, `unpriced` models, and `stale` prices (older than
+    `stale_days`, default 90).
+* **Latency recalibration** (`POST /admin/latency/recalibrate {model_id?, min_samples=50, days=30,
+  dry_run?}`) refits each router model's `T = max(floor, k·x + b)`.
+  * It uses only clean requests from the caller's org: successful, provider-reported usage, first
+    attempt, no fallback. The platform admin without an org header fits platform-wide.
+  * The fit is Huber-robust. The newest 20% of samples are a holdout.
+  * A fit is **activated only if** its holdout MAE beats the fit currently in use and the slope is ≥ 0.
+    Otherwise it is stored inactive with the reason.
+  * Fits are versioned per (org, model) and applied at prediction time: the org's fit, else the
+    platform-wide fit, else the artifact's. The artifact is never modified.
+  * `POST /admin/latency/calibrations/{id}/activate` rolls back or forward. `POST /admin/latency/reset
+    {model_id}` goes back to the artifact fit. Both are audited.

@@ -5,7 +5,7 @@
 > pass on SQLite and, where noted, on PostgreSQL 16 (`ROUTY_TEST_PG_URL`).
 
 **Status:** modules 2A and 2B are complete. 2C is in progress. 2D, 2E and 2F have not started.
-**Test suite:** 209 tests pass on SQLite. The full suite also passes on PostgreSQL 16 (last full run at
+**Test suite:** 215 tests pass on SQLite. The full suite also passes on PostgreSQL 16 (last full run at
 203 tests; the 2C test files were re-run on Postgres afterwards). ruff and mypy (strict on `src/`) are
 clean.
 **Phase 1 compatibility:** all 129 Phase 1 tests still pass unchanged, apart from the async-repository
@@ -74,8 +74,11 @@ call-site updates in 1ce7a15.
 * **Shadow mode.** Predictions only; the shadow model is never called. `/admin/shadow/report` keeps
   predicted and measured values separate.
 
-**Not yet:** jobs table, price sync, latency recalibration, org-scoped model registry, cold-start
-profiling.
+* **Jobs table** with an in-process runner. Interrupted jobs are marked failed on restart.
+* **Price sync** from the OpenRouter catalogue (openrouter-served models only). Versioned, never overwrites admin prices, and reports stale and unpriced models.
+* **Latency recalibration.** Robust (Huber) fits, holdout-gated activation, per-org versions, rollback/reset, applied at predict time. The artifact is untouched.
+
+**Not yet:** org-scoped model registry and cold-start profiling.
 
 ## Measured numbers (development machine, Windows 11, 2 ORT threads)
 
