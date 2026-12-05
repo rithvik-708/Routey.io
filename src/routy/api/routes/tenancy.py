@@ -116,6 +116,12 @@ async def patch_org(org_id: str, body: OrgPatch, request: Request, p: Principal 
     return org_view(org)
 
 
+@platform.post("/credentials/reencrypt")
+async def reencrypt_credentials(request: Request, _p: Principal = Depends(require_admin_key)):
+    """Re-encrypt every BYOK credential under the active master key (run after key rotation)."""
+    return await get_gateway(request).reencrypt_credentials()
+
+
 # ======================================================================= org: projects
 class ProjectSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")

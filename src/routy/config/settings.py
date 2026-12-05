@@ -22,6 +22,8 @@ ENV_ALIASES: dict[str, tuple[str, ...]] = {
     "GROQ_API_KEY": ("GROQ_API_KEY", "GROQ_API"),
     "OPENAI_API_KEY": ("OPENAI_API_KEY",),
     "ANTHROPIC_API_KEY": ("ANTHROPIC_API_KEY",),
+    "MISTRAL_API_KEY": ("MISTRAL_API_KEY",),
+    "OPENROUTER_API_KEY": ("OPENROUTER_API_KEY", "OPEN_ROUTER"),
 }
 
 MIN_KEY_LENGTH = 16
@@ -147,6 +149,9 @@ class Settings(BaseSettings):
                 raise ValueError(f"In production every gateway key must be at least {MIN_KEY_LENGTH} characters")
             if self.allow_private_endpoints:
                 raise ValueError("ROUTY_ALLOW_PRIVATE_ENDPOINTS must not be enabled in production")
+        if self.master_keys:
+            from ..core.crypto import EnvKeyProvider
+            EnvKeyProvider.parse(self.master_keys)  # fail fast on malformed BYOK master keys
         if self.key_pepper is not None and len(self.key_pepper) < 16:
             raise ValueError("ROUTY_KEY_PEPPER must be at least 16 characters")
         if self.retry_max_delay < self.retry_base_delay:

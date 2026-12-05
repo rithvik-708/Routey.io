@@ -2,9 +2,12 @@
 
 ## Authentication and authorisation
 
-* Gateway keys come from `ROUTY_API_KEY`/`ROUTY_API_KEYS` (inference) and `ROUTY_ADMIN_API_KEY`
-  (admin). They are held in memory only as SHA-256 digests and compared with
-  `hmac.compare_digest` against every digest, so comparisons take constant time.
+* Env keys: `ROUTY_ADMIN_API_KEY` (platform admin) and the legacy `ROUTY_API_KEY`/`ROUTY_API_KEYS`
+  (inference into the default organization). They are held in memory only as SHA-256 digests and
+  compared with `hmac.compare_digest` against every digest, so comparisons take constant time.
+* Database keys (`rty-live-�`, Phase 2): only a lookup prefix and `HMAC-SHA256(pepper, key)` are
+  stored. Verification is constant time. Scopes are `inference`, `route_only` and `admin`, and
+  admin keys only reach their own organization. See [tenancy.md](tenancy.md).
 * The roles are disjoint: the admin key cannot call `/v1/*` and inference keys cannot call
   `/admin/*` or `/metrics`. The settings validator refuses identical keys. In production every
   key must be at least 16 characters.
@@ -17,8 +20,21 @@
 * Provider keys are read only from environment variables, named in the config by
   `api_key_env`. They are never written to the database, returned by the API (`/admin/providers`
   shows only `api_key_configured: true/false`) or logged.
-* The admin API does not accept raw keys at all (`extra="forbid"`; a body with `api_key` is a 400).
-  Encrypted bring-your-own-key storage is a Phase 2 item.
+* The global provider API (platform admin) still does not accept raw keys (`extra="forbid"`).
+* **BYOK (Phase 2).** Organizations store their own provider keys through `/admin/providers`.
+  - Each secret is encrypted with AES-256-GCM: a random 96-bit nonce, and associated data
+    `org_id|credential_id|provider` so a ciphertext cannot be moved to another row.
+  - The blob is versioned (`RTY1|version|nonce|ct`). Master keys come from `ROUTY_MASTER_KEYS`
+    through a `KeyProvider` interface, so a KMS can replace it later.
+  - Secrets are write-only. Responses carry `secret_hint` (the last 4 characters) and status, never
+    the key.
+  - Decrypted keys exist only in in-memory provider instances.
+  - A credential that cannot be decrypted disables that provider for the organization. Routy never
+    falls back to the platform's key in that case.
+  - Rotating the master key: put the new key first in `ROUTY_MASTER_KEYS`, restart, then call
+    `POST /platform/credentials/reencrypt`.
+  - Tenant base URLs are only allowed on `openai_compatible` providers. They never reach private
+    networks and are DNS-checked when registered and before every request.
 * Upstream error messages are passed through `redact()` before they reach clients or logs. It
   removes `sk-…`, `sk-ant-…`, `AIza…`, `nvapi-…`, `gsk_…` and bearer/`api_key=` values. The
   integration tests assert that a key echoed by an upstream does not reach the client.

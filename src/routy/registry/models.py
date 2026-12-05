@@ -92,12 +92,15 @@ class ModelRegistry:
     def aliases(self) -> dict[str, AliasConfig]:
         return dict(self._aliases)
 
-    def is_available(self, model_id: str) -> bool:
+    def is_available(self, model_id: str, provider_usable: AvailabilityFn | None = None) -> bool:
+        """Enabled and its provider usable. ``provider_usable`` overrides the global check with a
+        tenant's view (its BYOK credentials and whether it may use the platform's keys)."""
         m = self._models.get(model_id)
-        return bool(m and m.enabled and self._provider_available(m.provider))
+        check = provider_usable or self._provider_available
+        return bool(m and m.enabled and check(m.provider))
 
-    def available(self) -> list[ModelConfig]:
-        return [m for m in self._models.values() if self.is_available(m.id)]
+    def available(self, provider_usable: AvailabilityFn | None = None) -> list[ModelConfig]:
+        return [m for m in self._models.values() if self.is_available(m.id, provider_usable)]
 
     def by_provider(self, provider_id: str) -> list[ModelConfig]:
         return [m for m in self._models.values() if m.provider == provider_id]

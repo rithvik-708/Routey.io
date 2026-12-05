@@ -8,6 +8,7 @@ consume the decision's ranked candidate list, so no gateway code changes are nee
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,6 +24,10 @@ class RoutingContext:
     features: RequestFeatures
     api_key_id: str | None = None
     options: RoutyOptions | None = None
+    org_id: str | None = None
+    project_id: str | None = None
+    # Tenant view of provider availability (BYOK / allow_platform_keys); None = global view.
+    provider_usable: Callable[[str], bool] | None = None
 
     @property
     def operation(self) -> str:

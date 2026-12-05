@@ -101,8 +101,9 @@ async def require_org_admin(request: Request) -> OrgActor:
     gw = get_gateway(request)
     p = await authenticate(request)
     if p is None or not p.has("admin"):
-        if p is not None:
+        if p is not None and p.kind == "api_key":
             raise forbidden("This endpoint requires an admin key.")
+        # Legacy env inference keys keep their Phase 1 behaviour (401 on admin endpoints).
         raise unauthorized("Admin endpoints require an admin API key.")
     header = (request.headers.get(ORG_HEADER) or "").strip() or None
     if p.is_platform_admin:

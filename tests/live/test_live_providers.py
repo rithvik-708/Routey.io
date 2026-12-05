@@ -38,9 +38,11 @@ DEFAULT_MODELS = {
     "gemini": "gemini/gemini-2.5-flash",
     "anthropic": "anthropic/claude-haiku-5-5",
     "groq": "groq/gpt-oss-20b",
+    "openrouter": "openrouter/gpt-oss-20b",
 }
 KEY_ENV = {"openai": "OPENAI_API_KEY", "nvidia_nim": "NVIDIA_NIM_API_KEY", "gemini": "GEMINI_API_KEY",
-           "anthropic": "ANTHROPIC_API_KEY", "groq": "GROQ_API_KEY"}
+           "anthropic": "ANTHROPIC_API_KEY", "groq": "GROQ_API_KEY",
+           "openrouter": "OPENROUTER_API_KEY"}
 
 
 def model_for(provider: str) -> str:

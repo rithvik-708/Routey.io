@@ -18,8 +18,9 @@ import httpx
 
 from .config.loader import load_config
 from .config.settings import Settings
-from .core.apikeys import KeyHasher
+from .core.apikeys import KeyHasher, new_id
 from .core.auth import Authenticator
+from .core.crypto import CryptoError, EnvKeyProvider, SecretBox, credential_aad
 from .core.exceptions import GatewayError, InvalidRequestError, ProviderError
 from .core.request_context import RequestContext
 from .core.request_validator import AnyRequest, RequestFeatures
@@ -32,7 +33,7 @@ from .core.security import (
 )
 from .db.engine import aping, make_async_engine, upgrade_head
 from .db.repository import Repository
-from .db.tenancy import TenancyRepository
+from .db.tenancy import TenancyRepository, TenantScope, credential_view
 from .providers.base import BaseLLMProvider, StreamEvent, Usage
 from .providers.registry import ProviderRegistry
 from .registry.models import ModelRegistry
@@ -42,6 +43,7 @@ from .resilience.retry import RetryBudget, RetryPolicy
 from .resilience.timeout import Deadline
 from .routing.base import BaseRouter, RoutingContext, RoutingDecision
 from .routing.static_router import StaticRouter
+from .services.byok import BASE_URL_OVERRIDABLE, TenantProviderResolver, tenant_provider_config
 from .telemetry.collector import TelemetryCollector
 from .telemetry.cost import estimate_cost
 from .telemetry.metrics import Metrics
@@ -87,6 +89,9 @@ class Gateway:
         self.hasher = KeyHasher.from_settings(settings.key_pepper, settings.admin_api_key)
         self.auth = Authenticator(self.keys, self.tenancy, self.hasher, ttl=settings.auth_cache_ttl)
         self.providers = ProviderRegistry(self.http, allow_private_endpoints=settings.allow_private_endpoints)
+        self.secret_box = SecretBox(EnvKeyProvider.parse(settings.master_keys)) if settings.master_keys else None
+        self.tenant_providers = TenantProviderResolver(self.providers, self.tenancy, self.secret_box,
+                                                       ttl=settings.auth_cache_ttl)
         self.registry = ModelRegistry(provider_available=self.providers.is_usable,
                                       known_providers=self.providers.ids,
                                       aliases=self.config.aliases, fallback_policy=self.config.fallback)
@@ -170,19 +175,21 @@ class Gateway:
         trace = ExecutionTrace()
         decision: RoutingDecision | None = None
         try:
+            tenant = await self.tenant_providers.for_org(ctx.org_id)
             decision = await self.router.select_model(RoutingContext(
                 request_id=ctx.request_id, requested_model=body.model, request=body, features=features,
-                api_key_id=ctx.api_key_id, options=body.routy))
+                api_key_id=ctx.api_key_id, options=body.routy, org_id=ctx.org_id, project_id=ctx.project_id,
+                provider_usable=tenant.is_usable if tenant else None))
             self._apply_decision(rec, decision)
             limit = self.settings.request_deadline
             if body.routy and body.routy.timeout:
                 limit = min(limit, body.routy.timeout)
             deadline = Deadline(limit)
             if body.stream:
-                handle = await self.executor.execute_stream(body, decision, ctx.request_id, deadline, trace)
+                handle = await self.executor.execute_stream(body, decision, ctx.request_id, deadline, trace, tenant)
                 self._apply_trace(rec, trace)
                 return InferenceResult(None, self._stream(body, ctx, handle, trace, rec), self._headers(trace, decision))
-            resp = await self.executor.execute(body, decision, ctx.request_id, deadline, trace)
+            resp = await self.executor.execute(body, decision, ctx.request_id, deadline, trace, tenant)
         except ProviderError as e:
             self._fail(rec, trace, e.to_gateway_error(), e.kind.value, ctx)
             raise e.to_gateway_error() from None
@@ -404,6 +411,108 @@ class Gateway:
         except ValueError as e:
             raise GatewayError(409, str(e), code="conflict") from None
         return self.registry.add_price(model_id, price)
+
+    # --------------------------------------------------------------------- BYOK
+    def _require_box(self) -> SecretBox:
+        if self.secret_box is None:
+            raise GatewayError(501, "BYOK is disabled: set ROUTY_MASTER_KEYS on the gateway.", code="byok_disabled")
+        return self.secret_box
+
+    async def org_providers(self, scope: TenantScope) -> list[dict[str, Any]]:
+        """Providers as one organization sees them. Never includes secrets."""
+        org = await self.tenancy.get_org(scope.org_id)
+        creds = {c.provider_id: c for c in await self.tenancy.list_credentials(scope)}
+        view = await self.tenant_providers.for_org(scope.org_id)
+        out = []
+        for p in self.providers.all():
+            pid = p.config.id
+            c = creds.get(pid)
+            usable = view.is_usable(pid) if view is not None else self.providers.is_usable(pid)
+            out.append({"id": pid, "type": str(p.config.type), "enabled": p.config.enabled,
+                        "credential": credential_view(c) if c else None,
+                        "key_source": "byok" if c else ("platform" if org and org.allow_platform_keys else None),
+                        "usable": usable, "base_url_overridable": p.config.type in BASE_URL_OVERRIDABLE,
+                        "models": [m.id for m in self.registry.by_provider(pid)]})
+        return out
+
+    async def put_credential(self, scope: TenantScope, provider_id: str, *, api_key: str | None,
+                             base_url: str | None, set_base_url: bool, actor: str) -> tuple[dict[str, Any], bool]:
+        box = self._require_box()
+        base = self.providers.find(provider_id)
+        if base is None:
+            raise GatewayError(404, f"provider {provider_id!r} not found", code="not_found")
+        if set_base_url and base_url is not None:
+            if base.config.type not in BASE_URL_OVERRIDABLE:
+                raise InvalidRequestError("base_url can only be set for openai_compatible providers", param="base_url")
+            try:  # tenant endpoints: never private networks; DNS checked now and before every request
+                await check_endpoint_resolves_safely(base_url, allow_private=False, resolver=self._dns_resolver)
+            except EndpointNotAllowed as e:
+                raise InvalidRequestError(f"base_url not allowed: {e}", param="base_url") from None
+        existing = await self.tenancy.get_credential_for(scope, provider_id)
+        cred_id = existing.id if existing else new_id("cred")
+        blob = version = hint = None
+        if api_key is not None:
+            blob, version = box.encrypt(api_key, credential_aad(scope.org_id, cred_id, provider_id))
+            hint = api_key[-4:] if len(api_key) >= 12 else None
+        try:
+            row, created = await self.tenancy.upsert_credential(
+                scope, credential_id=cred_id, provider_id=provider_id, encrypted_secret=blob, key_version=version,
+                secret_hint=hint, base_url=base_url, set_base_url=set_base_url, actor=actor)
+        except LookupError:
+            raise InvalidRequestError("api_key is required when creating a credential", param="api_key") from None
+        self.tenant_providers.invalidate(scope.org_id)
+        return credential_view(row), created
+
+    async def delete_credential(self, scope: TenantScope, provider_id: str, actor: str) -> bool:
+        ok = await self.tenancy.delete_credential(scope, provider_id, actor)
+        self.tenant_providers.invalidate(scope.org_id)
+        return ok
+
+    async def test_credential(self, scope: TenantScope, provider_id: str, actor: str) -> dict[str, Any]:
+        """Connectivity test with the organization's own key (GET /models on the provider)."""
+        box = self._require_box()
+        c = await self.tenancy.get_credential_for(scope, provider_id)
+        base = self.providers.find(provider_id)
+        if c is None or base is None:
+            raise GatewayError(404, f"no credential for provider {provider_id!r}", code="not_found")
+        try:
+            secret = box.decrypt(c.encrypted_secret, credential_aad(scope.org_id, c.id, provider_id))
+        except CryptoError:
+            await self.tenancy.set_credential_status(scope, provider_id, "failed", "credential cannot be decrypted")
+            return {"ok": False, "detail": "credential cannot be decrypted (master key missing or rotated away)"}
+        provider = self.providers.build(tenant_provider_config(base.config, c.base_url), api_key=secret)
+        if not provider.uses_default_endpoint:
+            try:
+                await check_endpoint_resolves_safely(provider.base_url, allow_private=False,
+                                                     resolver=self._dns_resolver)
+            except EndpointNotAllowed as e:
+                await self.tenancy.set_credential_status(scope, provider_id, "failed", f"endpoint blocked: {e}")
+                return {"ok": False, "detail": f"endpoint blocked: {e}"}
+        h = await provider.health_check()
+        detail = None if h.ok else (h.detail or "provider check failed")[:500]
+        await self.tenancy.set_credential_status(scope, provider_id, "ok" if h.ok else "failed", detail)
+        await self.tenancy.record_audit(scope, actor, "provider_credential.test", "provider_credential", c.id,
+                                        {"provider": provider_id, "ok": h.ok})
+        return {"ok": h.ok, "latency_ms": h.latency_ms, "detail": detail}
+
+    async def reencrypt_credentials(self) -> dict[str, int]:
+        """Re-encrypt every credential under the active master key (after adding a new key version)."""
+        box = self._require_box()
+        done = skipped = failed = 0
+        for c in await self.tenancy.all_credentials():
+            try:
+                res = box.reencrypt(c.encrypted_secret, credential_aad(c.organization_id, c.id, c.provider_id))
+            except CryptoError:
+                failed += 1
+                continue
+            if res is None:
+                skipped += 1
+            elif await self.tenancy.replace_ciphertext(c.id, c.encrypted_secret, res[0], res[1]):
+                done += 1
+            else:
+                failed += 1
+        self.tenant_providers.invalidate()
+        return {"reencrypted": done, "already_current": skipped, "failed": failed}
 
     async def provider_health(self) -> dict[str, Any]:
         async def one(p: BaseLLMProvider) -> tuple[str, dict[str, Any]]:

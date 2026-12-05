@@ -289,6 +289,84 @@ class TenancyRepository:
         async with self.sessions.begin() as s:
             await s.execute(update(ApiKeyRow).where(ApiKeyRow.id == key_id).values(last_used_at=at))
 
+    # ============================================================ provider credentials
+    async def upsert_credential(self, scope: TenantScope, *, credential_id: str, provider_id: str,
+                                encrypted_secret: bytes | None, key_version: str | None, secret_hint: str | None,
+                                base_url: str | None, set_base_url: bool, actor: str) -> tuple[ProviderCredentialRow, bool]:
+        """Create or replace the organization's credential for ``provider_id``. Returns (row, created).
+
+        ``credential_id`` is chosen by the caller before encrypting because it is part of the AAD;
+        on replace, the caller must encrypt with the existing row's id (see ``get_credential_for``)."""
+        now = _now()
+        async with self.sessions.begin() as s:
+            row = await s.scalar(select(ProviderCredentialRow).where(
+                ProviderCredentialRow.organization_id == scope.org_id, ProviderCredentialRow.provider_id == provider_id))
+            created = row is None
+            if row is None:
+                if encrypted_secret is None or key_version is None:
+                    raise LookupError("a new credential needs a secret")
+                row = ProviderCredentialRow(id=credential_id, organization_id=scope.org_id, provider_id=provider_id,
+                                            encrypted_secret=encrypted_secret, key_version=key_version,
+                                            secret_hint=secret_hint, base_url=base_url, status="unverified",
+                                            created_at=now, updated_at=now)
+                s.add(row)
+            else:
+                if row.id != credential_id:
+                    raise Conflict("credential id mismatch")
+                if encrypted_secret is not None and key_version is not None:
+                    row.encrypted_secret, row.key_version, row.secret_hint = encrypted_secret, key_version, secret_hint
+                    row.status, row.last_error, row.last_checked_at = "unverified", None, None
+                if set_base_url:
+                    row.base_url = base_url
+                row.updated_at = now
+            await s.flush()
+            self._audit(s, scope.org_id, actor, "provider_credential.create" if created else "provider_credential.update",
+                        "provider_credential", row.id,
+                        {"provider": provider_id, "base_url": row.base_url, "secret_changed": encrypted_secret is not None})
+            return row, created
+
+    async def list_credentials(self, scope: TenantScope) -> list[ProviderCredentialRow]:
+        async with self.sessions() as s:
+            return list(await s.scalars(select(ProviderCredentialRow)
+                                        .where(ProviderCredentialRow.organization_id == scope.org_id)
+                                        .order_by(ProviderCredentialRow.provider_id)))
+
+    async def get_credential_for(self, scope: TenantScope, provider_id: str) -> ProviderCredentialRow | None:
+        async with self.sessions() as s:
+            return await s.scalar(select(ProviderCredentialRow).where(
+                ProviderCredentialRow.organization_id == scope.org_id, ProviderCredentialRow.provider_id == provider_id))
+
+    async def delete_credential(self, scope: TenantScope, provider_id: str, actor: str) -> bool:
+        async with self.sessions.begin() as s:
+            row = await s.scalar(select(ProviderCredentialRow).where(
+                ProviderCredentialRow.organization_id == scope.org_id, ProviderCredentialRow.provider_id == provider_id))
+            if row is None:
+                return False
+            await s.delete(row)
+            self._audit(s, scope.org_id, actor, "provider_credential.delete", "provider_credential", row.id,
+                        {"provider": provider_id})
+            return True
+
+    async def set_credential_status(self, scope: TenantScope, provider_id: str, status: str,
+                                    error: str | None) -> None:
+        async with self.sessions.begin() as s:
+            await s.execute(update(ProviderCredentialRow).where(
+                ProviderCredentialRow.organization_id == scope.org_id, ProviderCredentialRow.provider_id == provider_id)
+                .values(status=status, last_error=error, last_checked_at=_now()))
+
+    async def all_credentials(self) -> list[ProviderCredentialRow]:
+        """Every credential of every organization (platform key-rotation only)."""
+        async with self.sessions() as s:
+            return list(await s.scalars(select(ProviderCredentialRow)))
+
+    async def replace_ciphertext(self, credential_id: str, old_blob: bytes, new_blob: bytes, key_version: str) -> bool:
+        """Compare-and-swap re-encryption (platform key rotation). False if the row changed meanwhile."""
+        async with self.sessions.begin() as s:
+            res = await s.execute(update(ProviderCredentialRow).where(
+                ProviderCredentialRow.id == credential_id, ProviderCredentialRow.encrypted_secret == old_blob)
+                .values(encrypted_secret=new_blob, key_version=key_version))
+            return bool(getattr(res, "rowcount", 0))
+
     # ============================================================================ audit
     async def list_audit(self, scope: TenantScope | None, limit: int = 100) -> list[AuditLogRow]:
         q = select(AuditLogRow)

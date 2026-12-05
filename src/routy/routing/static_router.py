@@ -45,7 +45,7 @@ class StaticRouter(BaseRouter):
         model = self.registry.find(model_id)
         if model is None:
             raise ModelNotFoundError(requested)
-        if not self.registry.is_available(model.id):
+        if not self.registry.is_available(model.id, ctx.provider_usable):
             raise ModelNotFoundError(requested, "is not currently available (disabled or its provider "
                                                 "is not configured)")
         gap = capability_gap(model, ctx)
@@ -76,7 +76,7 @@ class StaticRouter(BaseRouter):
             fm = self.registry.find(fid)
             if fm is None:
                 skipped.append(SkippedCandidate(fid, "unknown model"))
-            elif not self.registry.is_available(fid):
+            elif not self.registry.is_available(fid, ctx.provider_usable):
                 skipped.append(SkippedCandidate(fid, "unavailable"))
             elif (g := capability_gap(fm, ctx)) is not None:
                 skipped.append(SkippedCandidate(fid, g))

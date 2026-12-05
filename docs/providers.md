@@ -41,6 +41,17 @@ Status for every provider: implemented and covered by mocked integration tests
 * Default URL `https://api.groq.com/openai/v1`, key `GROQ_API_KEY` (also `GROQ_API`).
 * OpenAI-compatible passthrough, chat only.
 
+## OpenRouter (`openrouter`)
+
+* Default URL `https://openrouter.ai/api/v1`, key `OPENROUTER_API_KEY` (also `OPEN_ROUTER`).
+* OpenAI-compatible, chat only. Upstream model ids are namespaced (`openai/gpt-oss-20b`).
+* Live-verified on 2026-12-05: usage is returned in the response and in the final streamed chunk.
+
+## Mistral (`mistral`)
+
+* Default URL `https://api.mistral.ai/v1`, key `MISTRAL_API_KEY`. OpenAI-compatible, chat only.
+* Not live-verified: no key was available. The shipped config defines the provider but no models.
+
 ## Custom OpenAI-compatible (`openai_compatible`)
 
 * For vLLM, TGI, Ollama, LM Studio, Together, Fireworks, OpenRouter and similar. `base_url` is

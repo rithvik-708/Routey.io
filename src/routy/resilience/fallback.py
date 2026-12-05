@@ -34,7 +34,7 @@ from ..core.exceptions import (
 from ..core.request_validator import AnyRequest, CompletionRequest
 from ..core.security import EndpointNotAllowed, check_endpoint_resolves_safely
 from ..providers.base import BaseLLMProvider, ProviderRequest, ProviderResponse, StreamEvent
-from ..providers.registry import ProviderRegistry
+from ..providers.registry import ProviderRegistry, ProviderSource
 from ..registry.schemas import ModelConfig
 from ..routing.base import RoutingDecision
 from .retry import RetryBudget, RetryPolicy
@@ -126,16 +126,18 @@ class Executor:
 
     # ------------------------------------------------------------------ public
     async def execute(self, body: AnyRequest, decision: RoutingDecision, request_id: str,
-                      deadline: Deadline, trace: ExecutionTrace) -> ProviderResponse:
+                      deadline: Deadline, trace: ExecutionTrace,
+                      providers: ProviderSource | None = None) -> ProviderResponse:
         async def call(provider: BaseLLMProvider, req: ProviderRequest) -> ProviderResponse:
             if isinstance(body, CompletionRequest):
                 return await provider.complete(req)
             return await provider.generate(req)
 
-        return await self._run(body, decision, request_id, deadline, trace, call)
+        return await self._run(body, decision, request_id, deadline, trace, call, providers)
 
     async def execute_stream(self, body: AnyRequest, decision: RoutingDecision, request_id: str,
-                             deadline: Deadline, trace: ExecutionTrace) -> StreamHandle:
+                             deadline: Deadline, trace: ExecutionTrace,
+                             providers: ProviderSource | None = None) -> StreamHandle:
         async def call(provider: BaseLLMProvider, req: ProviderRequest) -> StreamHandle:
             agen = provider.complete_stream(req) if isinstance(body, CompletionRequest) else provider.generate_stream(req)
             try:
@@ -151,18 +153,20 @@ class Executor:
                 raise
             return StreamHandle(first=first, rest=agen, first_event_at=self._clock())
 
-        return await self._run(body, decision, request_id, deadline, trace, call)
+        return await self._run(body, decision, request_id, deadline, trace, call, providers)
 
     # ---------------------------------------------------------------- internals
     async def _run(self, body: AnyRequest, decision: RoutingDecision, request_id: str, deadline: Deadline,
-                   trace: ExecutionTrace, call: Callable[[BaseLLMProvider, ProviderRequest], Awaitable[Any]]) -> Any:
+                   trace: ExecutionTrace, call: Callable[[BaseLLMProvider, ProviderRequest], Awaitable[Any]],
+                   providers: ProviderSource | None = None) -> Any:
+        source: ProviderSource = providers or self.providers
         self.budget.record_request()
         total_attempts = 0
         last_error: ProviderError | None = None
         candidates = decision.candidates
         for idx, model in enumerate(candidates):
             is_primary = idx == 0
-            provider = self.providers.get(model.provider)
+            provider = source.get(model.provider)
             check = provider.check_params(body)
             if check.rejected:
                 if is_primary:
@@ -174,9 +178,9 @@ class Executor:
                 continue
             if not is_primary and self.metrics is not None:
                 self.metrics.fallback(model.id, last_error.kind.value if last_error else "unknown")
-            if self.providers.needs_ssrf_check(model.provider):
+            if source.needs_ssrf_check(model.provider):
                 try:
-                    await self._check_endpoint(provider, self.providers.private_allowed(provider.config))
+                    await self._check_endpoint(provider, source.private_allowed(provider.config))
                 except EndpointNotAllowed as e:
                     last_error = ProviderError(ErrorKind.CONFIG, f"endpoint blocked: {e}", provider=provider.config.id)
                     trace.attempts.append(Attempt(model.id, provider.config.id, 1, "error", ErrorKind.CONFIG.value,

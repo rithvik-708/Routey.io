@@ -15,6 +15,7 @@ def bearer(key: str) -> dict[str, str]:
 
 
 async def new_org(h, name: str, **kw) -> tuple[str, str]:
+    kw.setdefault("allow_platform_keys", True)
     r = await h.client.post("/platform/orgs", headers=ADMIN, json={"name": name, **kw})
     assert r.status_code == 201, r.text
     body = r.json()

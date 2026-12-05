@@ -64,6 +64,27 @@ header gets a 404.
 The CLI `routy bootstrap --org "Acme" [--allow-platform-keys]` creates an organization and prints
 its first admin key.
 
+## BYOK provider credentials
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/admin/providers` | the organization's view: provider, `credential` metadata, `key_source` (`byok`, `platform` or null), `usable` |
+| POST | `/admin/providers` | `{"provider": "groq", "api_key": "...", "base_url": null}` |
+| PUT | `/admin/providers/{provider}` | `{"api_key": "..."}` and/or `{"base_url": "..."}` (create or update) |
+| DELETE | `/admin/providers/{provider}` | removes the credential |
+| POST | `/admin/providers/{provider}/test` | connectivity test with the organization's key; updates `status` |
+| POST | `/platform/credentials/reencrypt` | platform admin, after a master-key rotation |
+
+How a credential resolves:
+
+* A credential for provider P replaces the platform's instance of P for that organization only. It
+  keeps the same models and options and uses the organization's key.
+* Without a credential, P is usable only if the organization has `allow_platform_keys`.
+* `/v1/models` and routing availability use the same per-organization view.
+* A bare platform admin (no `X-Routy-Organization` header) still gets the Phase 1 global provider
+  API on `/admin/providers`.
+* BYOK requires `ROUTY_MASTER_KEYS`. Without it these endpoints return 501 `byok_disabled`.
+
 ## Isolation guarantees and tests
 
 * Every `TenancyRepository` method on org-owned rows takes a `TenantScope` and filters on
@@ -80,3 +101,6 @@ its first admin key.
   platform admin can change it. Organization-owned custom models arrive with the model registry
   in 2C.
 * `test` keys are labelled (`environment`) but are not yet restricted to non-billable providers.
+* Provider instances built from BYOK credentials are cached per organization for
+  `ROUTY_AUTH_CACHE_TTL` seconds. A credential change made in one worker reaches the other workers
+  within that TTL.

@@ -26,6 +26,10 @@ providers:
       default_max_tokens: 4096          # used when the client sends no max_tokens (Anthropic requires one)
   - id: groq
     type: groq
+  - id: openrouter
+    type: openrouter            # key: OPENROUTER_API_KEY (alias OPEN_ROUTER)
+  - id: mistral
+    type: mistral               # key: MISTRAL_API_KEY
   # Custom OpenAI-compatible endpoint example (vLLM, TGI, Together, Fireworks, ...):
   # - id: my-vllm
   #   type: openai_compatible
@@ -125,6 +129,25 @@ models:
       - {input_per_1m_tokens: 0.10, output_per_1m_tokens: 0.50, effective_from: 2026-11-03, notional: true,
          source: "Anthropic first-party API pricing, <=100K-token tier (API reference cached 2026-11-03)"}
     metadata: {context_window: 1000000}
+
+  # ---------------------------------------------------------------- OpenRouter
+  # Prices from the OpenRouter catalogue (GET https://openrouter.ai/api/v1/models) on 2026-12-05.
+  - id: openrouter/gpt-oss-20b
+    provider: openrouter
+    provider_model_id: openai/gpt-oss-20b
+    capabilities: {chat: true, streaming: true}
+    pricing:
+      - {input_per_1m_tokens: 0.17, output_per_1m_tokens: 0.36, effective_from: 2026-12-05,
+         source: "openrouter:openai/gpt-oss-20b (catalogue 2026-12-05)"}
+    metadata: {context_window: 131072}
+  - id: openrouter/mistral-small-3.2
+    provider: openrouter
+    provider_model_id: mistralai/mistral-small-3.2-24b-instruct
+    capabilities: {chat: true, streaming: true}
+    pricing:
+      - {input_per_1m_tokens: 0.075, output_per_1m_tokens: 0.20, effective_from: 2026-12-05,
+         source: "openrouter:mistralai/mistral-small-3.2-24b-instruct (catalogue 2026-12-05)"}
+    metadata: {context_window: 256000}
 
   # ---------------------------------------------------------------------- Groq
   - id: groq/gpt-oss-20b

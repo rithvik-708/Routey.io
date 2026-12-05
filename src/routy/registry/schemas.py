@@ -19,6 +19,8 @@ class ProviderType(StrEnum):
     GEMINI = "gemini"
     ANTHROPIC = "anthropic"
     GROQ = "groq"
+    MISTRAL = "mistral"
+    OPENROUTER = "openrouter"
     OPENAI_COMPATIBLE = "openai_compatible"
 
 
@@ -41,7 +43,7 @@ class ProviderConfig(BaseModel):
     # What to do when a request uses a parameter this provider cannot honour.
     unsupported_params: Literal["reject", "drop"] = "reject"
     options: dict[str, Any] = Field(default_factory=dict)
-    source: Literal["config", "admin"] = "config"
+    source: Literal["config", "admin", "tenant"] = "config"
 
     @field_validator("id")
     @classmethod

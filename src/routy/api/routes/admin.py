@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Body, Depends, Query, Request
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ...registry.schemas import (
     Capabilities,
@@ -18,9 +19,10 @@ from ...registry.schemas import (
     ProviderConfig,
     ProviderType,
 )
-from ..deps import get_gateway, require_admin_key
+from ..deps import OrgActor, get_gateway, not_found, require_admin_key, require_org_admin
 
-router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin_key)])
+router = APIRouter(prefix="/admin", tags=["admin"])
+PlatformAdmin = Depends(require_admin_key)
 
 
 class ProviderCreate(BaseModel):
@@ -35,6 +37,35 @@ class ProviderCreate(BaseModel):
     timeout: float | None = None
     stream_usage: bool = True
     unsupported_params: str = "reject"
+
+
+class CredentialCreate(BaseModel):
+    """BYOK: the organization's own key for an existing provider. Write-only: never returned."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str
+    api_key: str = Field(min_length=8, max_length=4096, repr=False)
+    base_url: str | None = None
+
+
+class CredentialUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    api_key: str | None = Field(None, min_length=8, max_length=4096, repr=False)
+    base_url: str | None = None
+
+
+def _validate(model: type[BaseModel], data: Any) -> Any:
+    try:
+        return model.model_validate(data)
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_input=False)) from None
+
+
+def _global_view(a: OrgActor) -> bool:
+    """A platform admin without X-Routy-Organization manages the global registry (Phase 1 API)."""
+    return a.principal.is_platform_admin and a.org_id is None
 
 
 class ModelCreate(BaseModel):
@@ -63,8 +94,13 @@ def _model_view(gw, m: ModelConfig) -> dict[str, Any]:
 
 
 @router.get("/providers")
-async def list_providers(request: Request, check: bool = Query(False, description="probe each provider (GET /models)")):
+async def list_providers(request: Request, a: OrgActor = Depends(require_org_admin),
+                         check: bool = Query(False, description="probe each provider (GET /models)")):
+    """Global registry (bare platform admin) or the organization's view: which providers it can use,
+    with its BYOK credential metadata (never the secret)."""
     gw = get_gateway(request)
+    if not _global_view(a):
+        return {"object": "list", "data": await gw.org_providers(a.scope)}
     health = await gw.provider_health() if check else {}
     out = []
     for p in gw.providers.all():
@@ -77,36 +113,68 @@ async def list_providers(request: Request, check: bool = Query(False, descriptio
 
 
 @router.post("/providers", status_code=201)
-async def create_provider(body: ProviderCreate, request: Request):
+async def create_provider(request: Request, a: OrgActor = Depends(require_org_admin),
+                          body: dict[str, Any] = Body(...)):
+    """Bare platform admin: register a global OpenAI-compatible endpoint (key by env var name).
+    Organization: store a BYOK credential for an existing provider (encrypted at rest)."""
     gw = get_gateway(request)
-    cfg = ProviderConfig(id=body.id, type=ProviderType.OPENAI_COMPATIBLE, base_url=body.base_url,
-                         api_key_env=body.api_key_env, timeout=body.timeout, stream_usage=body.stream_usage,
-                         unsupported_params=body.unsupported_params, source="admin")  # type: ignore[arg-type]
-    return await gw.register_provider(cfg)
+    if _global_view(a):
+        pc = _validate(ProviderCreate, body)
+        cfg = ProviderConfig(id=pc.id, type=ProviderType.OPENAI_COMPATIBLE, base_url=pc.base_url,
+                             api_key_env=pc.api_key_env, timeout=pc.timeout, stream_usage=pc.stream_usage,
+                             unsupported_params=pc.unsupported_params, source="admin")  # type: ignore[arg-type]
+        return await gw.register_provider(cfg)
+    cc = _validate(CredentialCreate, body)
+    view, _ = await gw.put_credential(a.scope, cc.provider, api_key=cc.api_key, base_url=cc.base_url,
+                                      set_base_url=cc.base_url is not None, actor=a.actor)
+    return view
+
+
+@router.put("/providers/{provider_id}")
+async def put_credential(provider_id: str, body: CredentialUpdate, request: Request,
+                         a: OrgActor = Depends(require_org_admin)):
+    """Create or update the organization's credential for a provider (rotate the key, change base_url)."""
+    view, _ = await get_gateway(request).put_credential(
+        a.scope, provider_id, api_key=body.api_key, base_url=body.base_url,
+        set_base_url="base_url" in body.model_fields_set, actor=a.actor)
+    return view
+
+
+@router.delete("/providers/{provider_id}")
+async def delete_credential(provider_id: str, request: Request, a: OrgActor = Depends(require_org_admin)):
+    if not await get_gateway(request).delete_credential(a.scope, provider_id, a.actor):
+        raise not_found("Credential")
+    return {"deleted": True, "provider": provider_id}
+
+
+@router.post("/providers/{provider_id}/test")
+async def test_credential(provider_id: str, request: Request, a: OrgActor = Depends(require_org_admin)):
+    """Connectivity test with the organization's own credential."""
+    return await get_gateway(request).test_credential(a.scope, provider_id, a.actor)
 
 
 @router.get("/models")
-async def list_models(request: Request):
+async def list_models(request: Request, _p=PlatformAdmin):
     gw = get_gateway(request)
     return {"object": "list", "data": [_model_view(gw, m) for m in gw.registry.all()],
             "aliases": {k: v.model_dump() for k, v in gw.registry.aliases.items()}}
 
 
 @router.post("/models", status_code=201)
-async def create_model(body: ModelCreate, request: Request):
+async def create_model(body: ModelCreate, request: Request, _p=PlatformAdmin):
     gw = get_gateway(request)
     m = await gw.register_model(ModelConfig(**body.model_dump(), source="admin"))
     return _model_view(gw, m)
 
 
 @router.patch("/models/{model_id:path}")
-async def patch_model(model_id: str, body: ModelPatch, request: Request):
+async def patch_model(model_id: str, body: ModelPatch, request: Request, _p=PlatformAdmin):
     gw = get_gateway(request)
     return _model_view(gw, await gw.set_model_enabled(model_id, body.enabled))
 
 
 @router.post("/pricing/{model_id:path}", status_code=201)
-async def add_price(model_id: str, body: PriceVersion, request: Request):
+async def add_price(model_id: str, body: PriceVersion, request: Request, _p=PlatformAdmin):
     """Add a new price version (never edits history)."""
     gw = get_gateway(request)
     return _model_view(gw, await gw.add_price(model_id, body))

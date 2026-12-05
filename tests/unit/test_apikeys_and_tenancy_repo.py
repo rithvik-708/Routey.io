@@ -52,7 +52,7 @@ def test_ids_are_prefixed_and_random():
 
 # Unscoped by design: platform-level organization management and authentication.
 UNSCOPED = {"ensure_default_tenant", "create_org", "list_orgs", "get_org", "update_org", "find_key_by_prefix",
-            "touch_key", "record_audit", "list_audit"}
+            "touch_key", "record_audit", "list_audit", "all_credentials", "replace_ciphertext"}
 
 
 def test_every_org_owned_repository_method_takes_a_tenant_scope():
